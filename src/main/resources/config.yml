@@ -34,7 +34,8 @@ commandBlockedMessage: '&cVous ne pouvez pas exécuter de commandes en étant mo
 worldWhitelist:
 - world
 - world_nether
-deathSound: ENTITY_ENDER_DRAGON_GROWL
+# Son de la mort, entendu par le joueur mort seul (son d'échec) : « NOM [volume] [hauteur] », vide ou none = muet
+deathSound: "BLOCK_NOTE_BLOCK_BASS 0.35 0.6"
 # Masque côté client le menu de choix de joueur du mode spectateur (true par défaut). À false, le joueur mort voit ce menu.
 hideSpectatorMenu: true
 

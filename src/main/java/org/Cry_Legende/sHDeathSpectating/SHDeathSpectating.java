@@ -78,7 +78,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private volatile String spawnCommand;
     private volatile String deathMessage;
     private volatile String commandBlockedMessage;
-    private volatile Sound deathSound;
+    private volatile Son deathSound;
     private volatile Set<String> worldWhitelist;
     // Lues et écrites aussi depuis le thread d'un monde (dégâts reçus pendant son tick), d'où les collections concurrentes.
     private final Map<UUID, Location> playerLocations = new ConcurrentHashMap<>();
@@ -427,30 +427,14 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         spawnCommand = config.getString("spawnCommand", "/spawn %player%");
         deathMessage = ChatColor.translateAlternateColorCodes('&', config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time} secondes"));
         commandBlockedMessage = ChatColor.translateAlternateColorCodes('&', config.getString("commandBlockedMessage", "&cVous ne pouvez pas exécuter de commandes en étant mort."));
-        deathSound = sound(config.getString("deathSound", "ENTITY_ENDER_DRAGON_GROWL"));
-        if (deathSound == null) {
-            getLogger().warning("deathSound invalide : " + config.getString("deathSound") + ", ENTITY_ENDER_DRAGON_GROWL utilisé.");
-            deathSound = Sound.ENTITY_ENDER_DRAGON_GROWL;
+        String texteSon = config.getString("deathSound", "BLOCK_NOTE_BLOCK_BASS 0.35 0.6");
+        deathSound = Son.lire(texteSon);
+        if (deathSound == null && !Son.muet(texteSon)) {
+            getLogger().warning("deathSound invalide : " + texteSon + ", BLOCK_NOTE_BLOCK_BASS utilisé.");
+            deathSound = Son.lire("BLOCK_NOTE_BLOCK_BASS 0.35 0.6");
         }
         hideSpectatorMenu = config.getBoolean("hideSpectatorMenu", true);
         worldWhitelist = new HashSet<>(config.getStringList("worldWhitelist"));
-    }
-
-    /**
-     * Son lu en config : ancien nom (ENTITY_PLAYER_LEVELUP) ou clé (minecraft:entity.player.levelup).
-     */
-    static Sound sound(String raw) {
-        if (raw == null || raw.isBlank()) return null;
-        String s = raw.trim();
-        if (s.indexOf(':') >= 0 || s.indexOf('.') >= 0) {
-            NamespacedKey key = NamespacedKey.fromString(s.toLowerCase(Locale.ROOT));
-            return key == null ? null : Registry.SOUND_EVENT.get(key);
-        }
-        try {
-            return (Sound) Sound.class.getField(s.toUpperCase(Locale.ROOT)).get(null);
-        } catch (ReflectiveOperationException | ClassCastException e) {
-            return null;
-        }
     }
 
     private void createSpectatingFile() {
@@ -587,7 +571,8 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
         player.sendTitle("", deathSubtitle, 10, 70, 20);
         playerLocations.put(player.getUniqueId(), player.getLocation());
-        player.playSound(player.getLocation(), deathSound, 1.0f, 1.0f);
+        Son son = deathSound;
+        if (son != null) son.jouer(player);
 
         player.setStatistic(Statistic.DEATHS, player.getStatistic(Statistic.DEATHS) + 1);
         // Responsable du coup mortel (le tireur pour une flèche) : la caméra se tourne vers lui
