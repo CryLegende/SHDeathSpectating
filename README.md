@@ -36,16 +36,16 @@ Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la 
 
 ## Mode réseau
 
-Avec **SHNetwork** installé (et `reseau.actif: true`, valeur par défaut), l'état « mort, en attente de réapparition » n'est plus dans `spectating.yml` mais dans MariaDB (table `shdeathspectating_morts` : `uuid`, `since`), partagée entre les serveurs de jeu :
+Avec **SHNetwork** installé (et `reseau.actif: true`, valeur par défaut), l'état « mort, en attente de réapparition » est dans MariaDB (table `shdeathspectating_morts` : `uuid`, `since`), partagée entre les serveurs de jeu, et non dans `spectating.yml` :
 
 - la mort et la réapparition s'écrivent en base, sur un fil à part ;
 - au départ d'un joueur, SHNetwork attend que ces écritures soient finies ;
-- à son arrivée sur l'autre serveur, la base est relue : un joueur parti mort réapparaît exactement comme après une déconnexion sur un serveur seul (survie, commande de spawn, vie pleine). Sans cela il restait spectateur, sans caméra, sur le serveur d'arrivée ;
+- à son arrivée sur l'autre serveur, la base est relue : un joueur parti mort réapparaît exactement comme après une déconnexion sur un serveur seul (survie, commande de spawn, vie pleine), au lieu de rester spectateur, sans caméra, sur le serveur d'arrivée ;
 - avec HuskSync, qui réapplique le gamemode du joueur à son arrivée, la réapparition attend la fin de sa synchronisation (`reseau.attente-synchro-secondes` au plus).
 
-`/shdeathspectating import` copie une fois les joueurs encore marqués dans `spectating.yml` vers la base. En mode réseau, `spectating.yml` n'est plus écrit.
+`/shdeathspectating import` copie une fois les joueurs encore marqués dans `spectating.yml` vers la base. En mode réseau, `spectating.yml` n'est pas écrit.
 
-Sans SHNetwork, ou sans les clés `reseau` dans la configuration, le plugin se comporte comme avant : état local, fichier `spectating.yml`. Si la base est injoignable, le joueur garde l'état de mort local de son serveur. La table se crée toute seule au démarrage, ou à la main avec `sql/schema.sql`.
+Sans SHNetwork, ou sans les clés `reseau` dans la configuration, l'état de mort reste local, dans le fichier `spectating.yml`. Si la base est injoignable, le joueur garde l'état de mort local de son serveur. La table se crée toute seule au démarrage, ou à la main avec `sql/schema.sql`.
 
 ## Commandes
 
