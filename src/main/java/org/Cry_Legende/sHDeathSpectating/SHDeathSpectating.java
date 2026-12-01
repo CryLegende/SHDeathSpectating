@@ -74,7 +74,11 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private volatile int spectatingDuration;
     private volatile int expLossPercentage;
     private volatile boolean hideSpectatorMenu;
+    private volatile String deathTitle;
     private volatile String deathSubtitle;
+    private volatile int deathTitleFadeIn;
+    private volatile int deathTitleStay;
+    private volatile int deathTitleFadeOut;
     private volatile String spawnCommand;
     private volatile String deathMessage;
     private volatile String commandBlockedMessage;
@@ -104,12 +108,24 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     // Non nul seulement avec SHNetwork : l'état « mort » passe par la base partagée au lieu de spectating.yml
     private NetworkDeaths network;
     private volatile YamlConfiguration messages;
+    // config.yml lu par FichierConfig (complété des options nouvelles du jar, valeurs du jar par défaut)
+    private volatile YamlConfiguration config = new YamlConfiguration();
     private String networkSettingsAtStart = "";
 
     @Override
     public void onEnable() {
         serverThread = Thread.currentThread();
-        this.saveDefaultConfig();
+        try {
+            config = readConfig();
+        } catch (IOException | InvalidConfigurationException e) {
+            getLogger().log(Level.SEVERE, "config.yml illisible, valeurs du jar utilisées : " + describe(e));
+            YamlConfiguration fallback = new YamlConfiguration();
+            YamlConfiguration defaults = jarFile("config.yml");
+            if (defaults != null) {
+                fallback.setDefaults(defaults);
+            }
+            config = fallback;
+        }
         networkSettingsAtStart = networkSettings();
         loadConfiguration();
         loadMessages();
@@ -139,9 +155,10 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
      * ne sont chargées qu'ici : sans lui, le plugin se comporte exactement comme avant.
      */
     private void enableNetwork() {
-        if (!getConfig().getBoolean("reseau.actif", true)) return;
+        YamlConfiguration config = this.config;
+        if (!config.getBoolean("reseau.actif", true)) return;
         if (!Bukkit.getPluginManager().isPluginEnabled("SHNetwork")) return;
-        String url = getConfig().getString("reseau.base-de-donnees.url", "");
+        String url = config.getString("reseau.base-de-donnees.url", "");
         if (url == null || url.isBlank()) {
             getLogger().warning("SHNetwork présent mais 'reseau.base-de-donnees' absente de config.yml : état de mort local à ce serveur.");
             return;
@@ -150,12 +167,12 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         try {
             NetworkLink link = ShNetworkLink.open();
             db = new DeathDatabase(url,
-                getConfig().getString("reseau.base-de-donnees.utilisateur"),
-                getConfig().getString("reseau.base-de-donnees.mot-de-passe"),
-                Math.max(250, getConfig().getInt("reseau.base-de-donnees.delai-ms", 3000)));
+                config.getString("reseau.base-de-donnees.utilisateur"),
+                config.getString("reseau.base-de-donnees.mot-de-passe"),
+                Math.max(250, config.getInt("reseau.base-de-donnees.delai-ms", 3000)));
             db.createTable();
-            Duration wait = Duration.ofSeconds(Math.max(1, getConfig().getInt("reseau.attente-max-secondes", 10)));
-            long syncWait = Math.max(1, getConfig().getInt("reseau.attente-synchro-secondes", 15)) * 20L;
+            Duration wait = Duration.ofSeconds(Math.max(1, config.getInt("reseau.attente-max-secondes", 10)));
+            long syncWait = Math.max(1, config.getInt("reseau.attente-synchro-secondes", 15)) * 20L;
             NetworkDeaths net = new NetworkDeaths(this, db, link, wait, syncWait, this::onNetworkArrival);
             net.start();
             network = net;
@@ -173,7 +190,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         } catch (IOException | InvalidConfigurationException e) {
             getLogger().log(Level.SEVERE, "messages.yml illisible, textes du jar utilisés : " + describe(e));
             YamlConfiguration fallback = new YamlConfiguration();
-            YamlConfiguration defaults = jarMessages();
+            YamlConfiguration defaults = jarFile("messages.yml");
             if (defaults != null) {
                 fallback.setDefaults(defaults);
             }
@@ -181,37 +198,43 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    /** Lit messages.yml en mode strict : une erreur de syntaxe est levée au lieu d'être avalée. */
+    /**
+     * Lit messages.yml en mode strict (une erreur de syntaxe est levée au lieu d'être avalée), complété des options
+     * nouvelles du jar, avec les valeurs du jar pour toute clé absente.
+     */
     private YamlConfiguration readMessages() throws IOException, InvalidConfigurationException {
-        File file = new File(getDataFolder(), "messages.yml");
-        if (!file.exists()) saveResource("messages.yml", false);
-        YamlConfiguration loaded = new YamlConfiguration();
-        loaded.load(file);
-        YamlConfiguration defaults = jarMessages();
-        if (defaults != null) {
-            loaded.setDefaults(defaults);
-        }
-        return loaded;
+        return FichierConfig.charger(this, "messages.yml");
     }
 
-    private YamlConfiguration jarMessages() {
-        try (InputStreamReader defaults = new InputStreamReader(Objects.requireNonNull(getResource("messages.yml")), StandardCharsets.UTF_8)) {
+    /**
+     * Lit config.yml de la même façon. worldWhitelist est la liste des mondes du serveur : celle du jar n'y est jamais
+     * ajoutée.
+     */
+    private YamlConfiguration readConfig() throws IOException, InvalidConfigurationException {
+        return FichierConfig.charger(this, "config.yml", "worldWhitelist");
+    }
+
+    private YamlConfiguration jarFile(String name) {
+        try (InputStreamReader defaults = new InputStreamReader(Objects.requireNonNull(getResource(name)), StandardCharsets.UTF_8)) {
             return YamlConfiguration.loadConfiguration(defaults);
         } catch (Exception e) {
-            getLogger().log(Level.WARNING, "messages.yml de référence illisible : " + e.getMessage());
+            getLogger().log(Level.WARNING, name + " de référence illisible : " + e.getMessage());
             return null;
         }
     }
 
-    /** Cause d'une erreur de lecture sur une seule ligne. */
+    /** Cause d'une erreur de lecture sur une seule ligne (sans le nom du fichier ajouté par FichierConfig). */
     private static String describe(Exception e) {
-        String text = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        Throwable cause = e instanceof InvalidConfigurationException && e.getCause() instanceof InvalidConfigurationException
+            ? e.getCause() : e;
+        String text = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
         text = text.replaceAll("\\s*\\R\\s*", " ").trim();
         return text.length() > 240 ? text.substring(0, 240) + "..." : text;
     }
 
     private String message(String key, String... pairs) {
-        String text = ChatColor.translateAlternateColorCodes('&', messages.getString(key, key));
+        String raw = messages.getString(key);
+        String text = ChatColor.translateAlternateColorCodes('&', raw != null ? raw : key);
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             text = text.replace(pairs[i], pairs[i + 1] == null ? "" : pairs[i + 1]);
         }
@@ -326,7 +349,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     /** Contenu de la section 'reseau' du config.yml, pour savoir si elle a changé depuis le démarrage. */
     private String networkSettings() {
-        ConfigurationSection section = getConfig().getConfigurationSection("reseau");
+        ConfigurationSection section = config.getConfigurationSection("reseau");
         return section == null ? "" : section.getValues(true).toString();
     }
 
@@ -335,11 +358,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
      * (données) et la section 'reseau' (connexion à la base) ne sont pas relus.
      */
     private void reloadCommand(CommandSender sender) {
-        File configFile = new File(getDataFolder(), "config.yml");
-        if (!configFile.exists()) saveDefaultConfig();
-        YamlConfiguration newConfig = new YamlConfiguration();
+        YamlConfiguration newConfig;
         try {
-            newConfig.load(configFile);
+            newConfig = readConfig();
         } catch (IOException | InvalidConfigurationException e) {
             sender.sendMessage(message("reload-erreur", "{fichier}", "config.yml", "{erreur}", describe(e)));
             return;
@@ -351,7 +372,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             sender.sendMessage(message("reload-erreur", "{fichier}", "messages.yml", "{erreur}", describe(e)));
             return;
         }
-        reloadConfig();
+        config = newConfig;
         loadConfiguration();
         messages = newMessages;
         sender.sendMessage(message("reload-ok"));
@@ -420,10 +441,14 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     }
 
     private void loadConfiguration() {
-        FileConfiguration config = getConfig();
+        FileConfiguration config = this.config;
         spectatingDuration = config.getInt("spectatingDuration", 10) * 20;
         expLossPercentage = config.getInt("expLossPercentage", 10);
+        deathTitle = ChatColor.translateAlternateColorCodes('&', config.getString("deathTitle", ""));
         deathSubtitle = ChatColor.translateAlternateColorCodes('&', config.getString("deathSubtitle", "&8&l« &c&lVous êtes mort &8&l»"));
+        deathTitleFadeIn = Math.max(0, config.getInt("deathTitleFadeIn", 10));
+        deathTitleStay = Math.max(0, config.getInt("deathTitleStay", 70));
+        deathTitleFadeOut = Math.max(0, config.getInt("deathTitleFadeOut", 20));
         spawnCommand = config.getString("spawnCommand", "/spawn %player%");
         deathMessage = ChatColor.translateAlternateColorCodes('&', config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time} secondes"));
         commandBlockedMessage = ChatColor.translateAlternateColorCodes('&', config.getString("commandBlockedMessage", "&cVous ne pouvez pas exécuter de commandes en étant mort."));
@@ -527,7 +552,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             }
         }
 
-        EntityResurrectEvent resurrect = slot == null ? new EntityResurrectEvent(player) : new EntityResurrectEvent(player, slot);
+        EntityResurrectEvent resurrect = new EntityResurrectEvent(player, slot);
         resurrect.setCancelled(protection == null);
         Bukkit.getPluginManager().callEvent(resurrect);
         if (resurrect.isCancelled()) return false;
@@ -569,7 +594,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private void handlePlayerDeath(Player player, DamageSource source) {
         player.setGameMode(GameMode.SPECTATOR);
         sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
-        player.sendTitle("", deathSubtitle, 10, 70, 20);
+        player.sendTitle(deathTitle, deathSubtitle, deathTitleFadeIn, deathTitleStay, deathTitleFadeOut);
         playerLocations.put(player.getUniqueId(), player.getLocation());
         Son son = deathSound;
         if (son != null) son.jouer(player);
