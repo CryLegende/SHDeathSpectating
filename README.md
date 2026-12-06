@@ -29,10 +29,10 @@ Le coup mortel est annulé : le joueur ne meurt pas vraiment, donc l'écran de m
 
 - le Totem d'immortalité (tout objet portant le composant `death_protection`), sauf pour les dégâts qui traversent l'invulnérabilité (vide, `/kill`) ;
 - la Malédiction de disparition (détruit l'objet), sans `keepInventory` ;
-- les drops, `keepInventory`, les statistiques et le tueur (`getKiller()`), avec un vrai `PlayerDeathEvent` portant la vraie source de dégâts ;
+- les drops (l'objet tenu au curseur et la grille de fabrication y comptent, l'inventaire ouvert est fermé), `keepInventory`, les statistiques et le tueur (`getKiller()`), avec un vrai `PlayerDeathEvent` portant la vraie source de dégâts ;
 - une perte d'exp de `expLossPercentage` %, lâchée au sol.
 
-Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la mort et tournée vers le responsable, et la réapparition par `spawnCommand`. Un joueur mort ne peut être téléporté que par le plugin : les téléportations des autres plugins sont refusées jusqu'à sa réapparition. Clients de la 1.19.4 à la dernière version (via ViaVersion).
+Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la mort et tournée vers le responsable, et la réapparition par `spawnCommand` (tout de suite si un autre plugin refuse l'apparition de la caméra). Un joueur mort ne peut être téléporté que par le plugin : les téléportations des autres plugins sont refusées jusqu'à sa réapparition. Clients de la 1.19.4 à la dernière version (via ViaVersion).
 
 ## Mode réseau
 

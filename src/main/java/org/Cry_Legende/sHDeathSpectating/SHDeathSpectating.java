@@ -31,6 +31,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -93,8 +94,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private volatile boolean spectatorMaskFailed = false;
     // packetevents est en softdepend : chargé avant nous s'il est là, la réponse ne change plus
     private boolean packetEventsPresent;
-    // Vrai le temps d'une téléportation voulue par le plugin lui-même : seules celles-là passent pour un joueur mort
-    private volatile boolean selfTeleport = false;
+    // Vrai le temps d'une téléportation voulue par le plugin lui-même : seules celles-là passent pour un joueur mort.
+    // Par fil : l'événement de téléportation est appelé sur le fil de l'appelant, celui d'une autre région n'en profite pas.
+    private final ThreadLocal<Boolean> selfTeleport = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final Map<UUID, Float> lastPlayerYaw = new ConcurrentHashMap<>();
     private final Map<UUID, Float> lastPlayerPitch = new ConcurrentHashMap<>();
     // Morts en attente du thread principal : un second coup mortel dans le même tick ne les relance pas.
@@ -469,7 +471,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             try {
                 spectatingFile.createNewFile();
             } catch (IOException e) {
-                e.printStackTrace();
+                getLogger().log(Level.WARNING, "Impossible de créer spectating.yml", e);
             }
         }
         spectatingConfig = YamlConfiguration.loadConfiguration(spectatingFile);
@@ -523,7 +525,20 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     /** Coup mortel annulé en amont : la protection de mort (totem) passe avant la mort, comme en vanilla. Fil principal. */
     private void resolveLethalDamage(Player player, DamageSource source) {
         if (tryDeathProtection(player, source)) return;
-        handlePlayerDeath(player, source);
+        boolean cameraReady;
+        try {
+            cameraReady = handlePlayerDeath(player, source);
+        } catch (RuntimeException e) {
+            getLogger().log(Level.SEVERE, "Mort de " + player.getName() + " interrompue en cours de route, réapparition immédiate.", e);
+            cameraReady = false;
+        }
+        if (!cameraReady) {
+            // Sans caméra, le joueur resterait en spectateur libre et sans minuterie de réapparition
+            BukkitRunnable pending = respawnTasks.remove(player.getUniqueId());
+            if (pending != null) pending.cancel();
+            respawnPlayer(player);
+            return;
+        }
         scheduleRespawnAndFollowTasks(player);
     }
 
@@ -591,7 +606,11 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    private void handlePlayerDeath(Player player, DamageSource source) {
+    /** Rend faux si la caméra n'a pas pu être posée : l'appelant fait alors réapparaître le joueur tout de suite. */
+    private boolean handlePlayerDeath(Player player, DamageSource source) {
+        // Comme à une vraie mort : l'objet tenu au curseur et la grille de fabrication reviennent à l'inventaire,
+        // donc au relevé des drops ci-dessous, au lieu de survivre à la mort
+        player.closeInventory(InventoryCloseEvent.Reason.DEATH);
         player.setGameMode(GameMode.SPECTATOR);
         sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
         player.sendTitle(deathTitle, deathSubtitle, deathTitleFadeIn, deathTitleStay, deathTitleFadeOut);
@@ -636,8 +655,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             playerInventoryItems.add(offHandItem.clone());
         }
 
-        int totalExp = getTotalExperience(player);
-        int expToDropBasedOnConfig = (int) (totalExp * (expLossPercentage / 100.0));
+        int expToDropBasedOnConfig = PerteExperience.aLacher(player.calculateTotalExperiencePoints(), expLossPercentage);
         PlayerDeathEvent deathEvent = createDeathEvent(player, playerInventoryItems, source);
         if (!player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY)) {
             deathEvent.setDroppedExp(expToDropBasedOnConfig);
@@ -646,8 +664,10 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         Location playerDeathLocation = player.getLocation().clone();
         Bukkit.getPluginManager().callEvent(deathEvent);
 
-        player.sendMessage(deathMessage.replace("{time}", String.valueOf(spectatingDuration / 20)));
-        immobilizePlayer(player); // Cette méthode s'occupe de l'ArmorStand et du spectating
+        boolean cameraReady = immobilizePlayer(player); // Cette méthode s'occupe de l'ArmorStand et du spectating
+        if (cameraReady) {
+            player.sendMessage(deathMessage.replace("{time}", String.valueOf(spectatingDuration / 20)));
+        }
 
         boolean effectiveKeepInventory = player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY) || deathEvent.getKeepInventory();
 
@@ -665,10 +685,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
             int finalExpToDrop = deathEvent.getDroppedExp();
             if (finalExpToDrop > 0) {
-                int currentTotalExp = getTotalExperience(player);
-                setTotalExperience(player, Math.max(0, currentTotalExp - finalExpToDrop));
-                ExperienceOrb orb = player.getWorld().spawn(playerDeathLocation, ExperienceOrb.class);
-                orb.setExperience(finalExpToDrop);
+                setTotalExperience(player, Math.max(0, player.calculateTotalExperiencePoints() - finalExpToDrop));
+                // Valeur posée avant l'apparition : les plugins qui regroupent les orbes lisent la bonne quantité
+                player.getWorld().spawn(playerDeathLocation, ExperienceOrb.class, orb -> orb.setExperience(finalExpToDrop));
             }
         } else {
             deathEvent.getDrops().clear();
@@ -676,6 +695,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
 
         markDead(player.getUniqueId());
+        return cameraReady;
     }
 
     private static boolean vanishesOnDeath(ItemStack item) {
@@ -710,7 +730,8 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     }
 
     // --- NOUVELLE LOGIQUE D'IMMOBILISATION ET DE SPECTATING ---
-    private void immobilizePlayer(Player player) {
+    /** Pose la caméra et y attache le joueur ; faux si un autre plugin a refusé l'apparition de l'ArmorStand. */
+    private boolean immobilizePlayer(Player player) {
         // Une mort pendant le spectateur (/kill) ne doit pas laisser l'ancienne caméra dans le monde
         ArmorStand previous = playerStands.remove(player.getUniqueId());
         if (previous != null) {
@@ -719,14 +740,25 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
         // Crée une nouvelle variable Location qui est 1.5 bloc au-dessus des pieds du joueur.
         Location spawnLocation = player.getLocation().add(0, 1.5, 0);
-        ArmorStand armorStand = player.getWorld().spawn(spawnLocation, ArmorStand.class);
-        // Jamais écrit sur disque : un arrêt du serveur ne laisse pas de caméra orpheline dans le monde
-        armorStand.setPersistent(false);
-
-        armorStand.setVisible(false);
-        armorStand.setGravity(false);
-        armorStand.setMarker(true);
-        armorStand.setSmall(true);
+        ArmorStand armorStand;
+        try {
+            // Réglée avant l'apparition : les plugins qui limitent les ArmorStand la voient déjà invisible et sans effet
+            armorStand = player.getWorld().spawn(spawnLocation, ArmorStand.class, stand -> {
+                // Jamais écrit sur disque : un arrêt du serveur ne laisse pas de caméra orpheline dans le monde
+                stand.setPersistent(false);
+                stand.setVisible(false);
+                stand.setGravity(false);
+                stand.setMarker(true);
+                stand.setSmall(true);
+            });
+        } catch (IllegalArgumentException refused) {
+            getLogger().warning("Caméra de mort de " + player.getName() + " refusée à l'apparition (" + refused.getMessage() + ").");
+            return false;
+        }
+        if (!armorStand.isValid()) {
+            getLogger().warning("Caméra de mort de " + player.getName() + " retirée dès l'apparition par un autre plugin.");
+            return false;
+        }
 
         // Fait monter le joueur sur l'ArmorStand
         armorStand.addPassenger(player);
@@ -738,6 +770,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         // ----------------------
 
         playerStands.put(player.getUniqueId(), armorStand);
+        return true;
     }
 
     // --- NOUVELLE LOGIQUE DE LIBÉRATION ---
@@ -804,11 +837,11 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     }
 
     private void teleportSelf(Player player, Location destination) {
-        selfTeleport = true;
+        selfTeleport.set(Boolean.TRUE);
         try {
             player.teleport(destination);
         } finally {
-            selfTeleport = false;
+            selfTeleport.set(Boolean.FALSE);
         }
     }
 
@@ -919,40 +952,16 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         clearDead(player.getUniqueId());
     }
 
-    // Les méthodes utilitaires restent inchangées
-    public void setTotalExperience(Player player, int amount) {
-        player.setExp(0.0F);
-        player.setLevel(0);
-        player.setTotalExperience(0);
-        if (amount > 0) {
-            player.giveExp(amount);
-        }
+    /** Niveau, progression et total d'exp d'un coup, sans événement d'exp (comme le calcul vanilla du serveur). */
+    private static void setTotalExperience(Player player, int amount) {
+        player.setExperienceLevelAndProgress(amount);
+        player.setTotalExperience(amount);
     }
 
     // Événement de mort « de notification » : message vide, le constructeur à message Component remplace celui à String.
     // La source est celle du coup mortel : les autres plugins y lisent la cause et le responsable de la mort.
     private static PlayerDeathEvent createDeathEvent(Player player, List<ItemStack> drops, DamageSource source) {
         return new PlayerDeathEvent(player, source, drops, 0, Component.empty(), true);
-    }
-
-    private int getTotalExperience(Player player) {
-        int level = player.getLevel();
-        int exp = Math.round(getExpAtLevel(level) * player.getExp());
-        while (level > 0) {
-            level--;
-            exp += getExpAtLevel(level);
-        }
-        return exp;
-    }
-
-    private int getExpAtLevel(int level) {
-        if (level <= 16) {
-            return 2 * level + 7;
-        } else if (level <= 31) {
-            return 5 * level - 38;
-        } else {
-            return 9 * level - 158;
-        }
     }
 
     private float interpolateAngle(float start, float end, float factor) {
@@ -1038,7 +1047,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
      */
     @EventHandler
     public void onPlayerTeleport(PlayerTeleportEvent event) {
-        if (selfTeleport || !playerStands.containsKey(event.getPlayer().getUniqueId())) return;
+        if (!playerStands.containsKey(event.getPlayer().getUniqueId()) || selfTeleport.get()) return;
         event.setCancelled(true);
     }
 
