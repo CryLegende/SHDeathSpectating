@@ -1,9 +1,5 @@
 package org.Cry_Legende.sHDeathSpectating;
 
-import org.Cry_Legende.sHDeathSpectating.network.DeathDatabase;
-import org.Cry_Legende.sHDeathSpectating.network.NetworkDeaths;
-import org.Cry_Legende.sHDeathSpectating.network.NetworkLink;
-import org.Cry_Legende.sHDeathSpectating.network.ShNetworkLink;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.DeathProtection;
 import io.papermc.paper.datacomponent.item.consumable.ConsumeEffect;
@@ -18,7 +14,6 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -51,7 +46,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -107,12 +101,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private final Object saveLock = new Object();
     private long saveVersion;
     private long savedVersion;
-    // Non nul seulement avec SHNetwork : l'état « mort » passe par la base partagée au lieu de spectating.yml
-    private NetworkDeaths network;
     private volatile YamlConfiguration messages;
     // config.yml lu par FichierConfig (complété des options nouvelles du jar, valeurs du jar par défaut)
     private volatile YamlConfiguration config = new YamlConfiguration();
-    private String networkSettingsAtStart = "";
     // features.spectating, lu au démarrage : la fonction demande un redémarrage pour être allumée ou éteinte
     private boolean spectatingEnabled = true;
     private Hologram hologram;
@@ -131,7 +122,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             }
             config = fallback;
         }
-        networkSettingsAtStart = networkSettings();
         loadConfiguration();
         loadMessages();
         spectatingEnabled = config.getBoolean("features.spectating", true);
@@ -139,11 +129,12 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             Bukkit.getPluginManager().registerEvents(this, this);
             createSpectatingFile();
             packetEventsPresent = Bukkit.getPluginManager().isPluginEnabled("packetevents");
-            enableNetwork();
         }
         enableHologram();
+        Bukkit.getPluginManager().registerEvents(new SoinAuKill(this, () -> config), this);
         getLogger().info("Fonctions : mort en spectateur " + (spectatingEnabled ? "oui" : "non")
-            + ", hologramme de mort " + (hologram == null ? "non" : (config.getBoolean("features.hologram", true) ? "oui" : "éteint")) + ".");
+            + ", hologramme de mort " + (hologram == null ? "non" : (config.getBoolean("features.hologram", true) ? "oui" : "éteint"))
+            + ", soin au kill " + (config.getBoolean("features.soin-au-kill", false) ? "oui" : "éteint") + ".");
     }
 
     /** Hologramme de mort : écouté dès qu'il peut être envoyé, allumé ou éteint par features.hologram (rechargeable). */
@@ -168,43 +159,8 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             stand.remove();
         }
         playerStands.clear();
-        if (network != null) {
-            network.stop();
-        } else if (spectatingConfig != null) {
+        if (spectatingConfig != null) {
             writeSpectating(spectatingConfig.saveToString(), ++saveVersion);
-        }
-    }
-
-    /**
-     * Passe en mode réseau si SHNetwork est installé et 'reseau.actif' est vrai. Les classes qui touchent à SHNetwork
-     * ne sont chargées qu'ici : sans lui, le plugin se comporte exactement comme avant.
-     */
-    private void enableNetwork() {
-        YamlConfiguration config = this.config;
-        if (!config.getBoolean("reseau.actif", true)) return;
-        if (!Bukkit.getPluginManager().isPluginEnabled("SHNetwork")) return;
-        String url = config.getString("reseau.base-de-donnees.url", "");
-        if (url == null || url.isBlank()) {
-            getLogger().warning("SHNetwork présent mais 'reseau.base-de-donnees' absente de config.yml : état de mort local à ce serveur.");
-            return;
-        }
-        DeathDatabase db = null;
-        try {
-            NetworkLink link = ShNetworkLink.open();
-            db = new DeathDatabase(url,
-                config.getString("reseau.base-de-donnees.utilisateur"),
-                config.getString("reseau.base-de-donnees.mot-de-passe"),
-                Math.max(250, config.getInt("reseau.base-de-donnees.delai-ms", 3000)));
-            db.createTable();
-            Duration wait = Duration.ofSeconds(Math.max(1, config.getInt("reseau.attente-max-secondes", 10)));
-            long syncWait = Math.max(1, config.getInt("reseau.attente-synchro-secondes", 15)) * 20L;
-            NetworkDeaths net = new NetworkDeaths(this, db, link, wait, syncWait, this::onNetworkArrival);
-            net.start();
-            network = net;
-            getLogger().info("SHNetwork détecté : l'état de mort est partagé entre les serveurs (base partagée).");
-        } catch (Exception | LinkageError e) {
-            if (db != null) db.close();
-            getLogger().log(Level.SEVERE, "SHNetwork présent mais inutilisable, état de mort local à ce serveur : " + e);
         }
     }
 
@@ -237,7 +193,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
      */
     private YamlConfiguration readConfig() throws IOException, InvalidConfigurationException {
         return FichierConfig.charger(this, "config.yml", "worldWhitelist", "hologram.worlds", "hologram.lines-with-killer",
-            "hologram.lines-without-killer");
+            "hologram.lines-without-killer", "soin-au-kill.worlds");
     }
 
     private YamlConfiguration jarFile(String name) {
@@ -267,45 +223,24 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         return text;
     }
 
-    /** Mort enregistrée : en base avec SHNetwork, sinon dans spectating.yml. */
+    /** Mort enregistrée dans spectating.yml. */
     private void markDead(UUID playerId) {
-        if (network != null) {
-            network.markDead(playerId);
-            return;
-        }
         spectatingConfig.set(playerId.toString(), true);
         saveSpectatingConfig();
     }
 
-    /** Réapparition enregistrée : en base avec SHNetwork, sinon dans spectating.yml. */
+    /** Réapparition enregistrée dans spectating.yml. */
     private void clearDead(UUID playerId) {
-        if (network != null) {
-            network.clear(playerId);
-            return;
-        }
         spectatingConfig.set(playerId.toString(), null);
         saveSpectatingConfig();
     }
 
-    /**
-     * Joueur qui se connecte en mode réseau, une fois la base lue : réapparition s'il est parti mort d'un serveur.
-     * Base injoignable (dead nul) : on retombe sur spectating.yml comme avant le mode réseau.
-     */
-    private void onNetworkArrival(Player player, Boolean dead) {
-        boolean wasDead = dead != null ? dead : spectatingConfig.getBoolean(player.getUniqueId().toString());
-        if (wasDead) {
-            respawnPlayer(player);
-        }
-    }
-
-    private static final String PERMISSION_IMPORT = "shdeathspectating.admin.import";
     private static final String PERMISSION_RELOAD = "shdeathspectating.admin.reload";
     private static final String PERMISSION_RESPAWN = "shdeathspectating.admin.respawn";
 
     /** Sous-commandes que l'expéditeur a le droit d'utiliser. */
     private List<String> allowedSubcommands(CommandSender sender) {
         List<String> subs = new ArrayList<>();
-        if (sender.hasPermission(PERMISSION_IMPORT)) subs.add("import");
         if (sender.hasPermission(PERMISSION_RELOAD)) subs.add("reload");
         if (sender.hasPermission(PERMISSION_RESPAWN)) subs.add("respawn");
         return subs;
@@ -319,9 +254,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             return true;
         }
         String sub = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
-        if (sub.equals("import") && args.length == 1 && subs.contains("import")) {
-            importDeaths(sender);
-        } else if (sub.equals("reload") && args.length == 1 && subs.contains("reload")) {
+        if (sub.equals("reload") && args.length == 1 && subs.contains("reload")) {
             reloadCommand(sender);
         } else if (sub.equals("respawn") && args.length == 2 && subs.contains("respawn")) {
             respawnCommand(sender, args[1]);
@@ -348,40 +281,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         return result;
     }
 
-    private void importDeaths(CommandSender sender) {
-        if (network == null) {
-            sender.sendMessage(message("import-inactif"));
-            return;
-        }
-        // spectating.yml est lu ici, sur le fil principal ; l'écriture en base se fait ailleurs
-        List<UUID> dead = new ArrayList<>();
-        for (String key : spectatingConfig.getKeys(false)) {
-            if (!spectatingConfig.getBoolean(key)) continue;
-            try {
-                dead.add(UUID.fromString(key));
-            } catch (IllegalArgumentException ignored) {
-                // clé qui n'est pas un joueur
-            }
-        }
-        network.importDead(dead).thenAccept(created -> Bukkit.getScheduler().runTask(this, () -> {
-            if (created < 0) {
-                sender.sendMessage(message("import-erreur"));
-            } else {
-                sender.sendMessage(message("import-termine")
-                    .replace("{lus}", String.valueOf(dead.size())).replace("{crees}", String.valueOf(created)));
-            }
-        }));
-    }
-
-    /** Contenu de la section 'reseau' du config.yml, pour savoir si elle a changé depuis le démarrage. */
-    private String networkSettings() {
-        ConfigurationSection section = config.getConfigurationSection("reseau");
-        return section == null ? "" : section.getValues(true).toString();
-    }
-
     /**
      * Relit config.yml et messages.yml. Un fichier invalide laisse l'ancienne configuration en place. spectating.yml
-     * (données) et la section 'reseau' (connexion à la base) ne sont pas relus.
+     * (données) n'est pas relu.
      */
     private void reloadCommand(CommandSender sender) {
         YamlConfiguration newConfig;
@@ -406,9 +308,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         if (spectatingChanged) {
             sender.sendMessage(message("reload-fonction"));
         }
-        if (!networkSettings().equals(networkSettingsAtStart)) {
-            sender.sendMessage(message("reload-reseau"));
-        }
     }
 
     /**
@@ -423,18 +322,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
         UUID id = target.getUniqueId();
         boolean dead = playerStands.containsKey(id) || playerLocations.containsKey(id)
-            || respawnTasks.containsKey(id) || (network == null && spectatingConfig.getBoolean(id.toString()));
+            || respawnTasks.containsKey(id) || spectatingConfig.getBoolean(id.toString());
         if (dead) {
             forceRespawn(sender, target);
-        } else if (network != null) {
-            // l'état de mort est en base : lu hors du fil principal
-            network.isDead(id).thenAccept(inBase -> Bukkit.getScheduler().runTask(this, () -> {
-                if (Boolean.TRUE.equals(inBase)) {
-                    forceRespawn(sender, target);
-                } else {
-                    sender.sendMessage(message("respawn-pas-mort", "{joueur}", target.getName()));
-                }
-            }));
         } else {
             sender.sendMessage(message("respawn-pas-mort", "{joueur}", target.getName()));
         }
@@ -1034,7 +924,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID playerId = event.getPlayer().getUniqueId();
-        if (network != null) network.left(playerId);
         playerAttackers.remove(playerId);
         if (playerLocations.containsKey(playerId)) {
             if (respawnTasks.containsKey(playerId)) respawnTasks.remove(playerId).cancel();
@@ -1050,11 +939,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        if (network != null) {
-            // l'état de mort vient de la base, relue une fois l'autre serveur déchargé du joueur
-            network.arrive(player);
-            return;
-        }
         if (spectatingConfig.getBoolean(player.getUniqueId().toString())) {
             respawnPlayer(player);
         }

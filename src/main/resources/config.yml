@@ -3,23 +3,21 @@
 #
 # Plugin : remplace l'écran de mort. Un joueur qui meurt dans un monde de worldWhitelist passe quelques
 # secondes en spectateur, caméra fixée au point de sa mort, puis réapparaît (commande de spawn, vie pleine).
-# L'exp perdue est lâchée au sol. Avec SHNetwork, l'état « mort » est partagé entre les serveurs : un joueur
-# qui change de serveur pendant ces secondes réapparaît à son arrivée (voir la section 'reseau' en bas du fichier).
+# L'exp perdue est lâchée au sol.
+# Le plugin porte aussi le soin au kill (section 'soin-au-kill') : le joueur qui en tue un autre récupère de la vie.
 # Le plugin porte aussi l'hologramme de mort : quelques secondes à l'endroit où un joueur meurt, le nom de la victime
 # et celui du tueur dans un text display, et un objet à côté (section 'hologram'). Chaque fonction s'allume ou
 # s'éteint dans 'features' : un serveur peut n'avoir que l'hologramme.
 #
 # Commandes (la console peut les utiliser) :
-#   /shdeathspectating import          Copie les morts de spectating.yml dans la base partagée (mode réseau, une seule fois).
 #   /shdeathspectating reload          Relit config.yml et messages.yml. Appliqué aux morts suivantes ; une mort en cours
 #                                      garde sa durée. En cas d'erreur YAML, l'ancienne configuration reste en place et
-#                                      le fichier fautif est indiqué. La section 'reseau' demande un redémarrage.
+#                                      le fichier fautif est indiqué.
 #   /shdeathspectating respawn <joueur>  Fait réapparaître un joueur resté en état de mort (spectateur sans caméra, mort
 #                                      sur un autre serveur). Refusé s'il n'est pas mort.
 #
 # Permissions :
 #   shdeathspectating.admin           Toutes les sous-commandes (par défaut : op).
-#   shdeathspectating.admin.import    /shdeathspectating import (par défaut : op).
 #   shdeathspectating.admin.reload    /shdeathspectating reload (par défaut : op).
 #   shdeathspectating.admin.respawn   /shdeathspectating respawn (par défaut : op).
 #
@@ -27,11 +25,22 @@
 #
 # ======================================================================== #
 
-# Fonctions du plugin. 'spectating' (mort en spectateur, spectating.yml, mode réseau) demande un redémarrage pour
+# Fonctions du plugin. 'spectating' (mort en spectateur, spectating.yml) demande un redémarrage pour
 # changer ; 'hologram' se change avec /shdeathspectating reload.
 features:
   spectating: true
   hologram: true
+  # Soin au kill ; se change avec /shdeathspectating reload.
+  soin-au-kill: false
+
+# Soin au kill. Seules les morts dans les mondes de 'worlds' comptent. Un joueur qui se tue lui-même ne soigne personne.
+soin-au-kill:
+  worlds:
+    - "world"
+  # Points de vie rendus au tueur, sans dépasser sa vie maximale (2 points = 1 coeur, 20 = toute la barre).
+  vie: 20.0
+  # false : une victime tuée à distance (flèche, trident...) ne soigne pas le tueur.
+  projectiles: false
 
 spectatingDuration: 6 # Durée du mode spectateur en secondes
 expLossPercentage: 10 # En pourcentage, donc la le joueur perdra 10% de son exp
@@ -93,23 +102,3 @@ hologram:
     #   ==: org.bukkit.inventory.ItemStack
     #   v: 4440
     #   type: DIAMOND_SWORD
-
-# Mode réseau. Actif seulement si SHNetwork est installé et 'actif' vaut true : l'état « mort, en attente de
-# réapparition » est alors écrit dans la base partagée (table shdeathspectating_morts : uuid, since) au lieu de
-# spectating.yml, et relu à l'arrivée du joueur sur un serveur. Sans SHNetwork, rien de ceci n'est utilisé.
-# Demande un redémarrage.
-reseau:
-  actif: true
-  # Durée maximale, en secondes, pendant laquelle on attend que l'autre serveur ait fini de sauvegarder
-  # le joueur avant de relire son état de mort
-  attente-max-secondes: 10
-  # Avec HuskSync, le gamemode du joueur est réappliqué à son arrivée : la réapparition attend la fin de cette
-  # synchronisation. Durée maximale de cette attente, en secondes, avant de réapparaître sans elle.
-  attente-synchro-secondes: 15
-  base-de-donnees:
-    url: "jdbc:mariadb://127.0.0.1:3306/minecraft"
-    utilisateur: shdeathspectating
-    mot-de-passe: CHANGE_ME
-    # Délai maximal de connexion et de réponse de la base, en millisecondes. Une base qui ne répond pas
-    # laisse le joueur avec l'état de mort local de ce serveur (spectating.yml).
-    delai-ms: 3000

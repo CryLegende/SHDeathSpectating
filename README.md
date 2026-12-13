@@ -18,12 +18,12 @@
 
 Utilisé sur : **Opale · Lobby**.
 
-Deux fonctions, chacune allumée ou éteinte dans `features` de `config.yml` : `spectating` (la mort en spectateur ; le lobby ne l'a pas) et `hologram` (l'hologramme de mort).
+Trois fonctions, chacune allumée ou éteinte dans `features` de `config.yml` : `spectating` (la mort en spectateur ; le lobby ne l'a pas), `hologram` (l'hologramme de mort) et `soin-au-kill` (le tueur récupère de la vie, éteint par défaut).
 
 ## Dépendances
 
 - Obligatoires : aucune
-- Optionnelles : `packetevents` (masque le menu de choix de joueur du mode spectateur), `PlaceholderAPI` (lignes de l'hologramme), `SHNetwork` (mode réseau), `HuskSync`
+- Optionnelles : `packetevents` (masque le menu de choix de joueur du mode spectateur), `PlaceholderAPI` (lignes de l'hologramme)
 
 ## Fonctionnement
 
@@ -40,25 +40,15 @@ Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la 
 
 À chaque mort dans un monde de `hologram.worlds` (celle du jeu comme la mort en spectateur du plugin), un text display avec le nom de la victime et celui du tueur (`lines-with-killer`, `lines-without-killer`, MiniMessage ou codes `&`, placeholders `%victim%`, `%killer%` et ceux de PlaceholderAPI) et, au-dessus, un item display (`hologram.item.type` : `WEAPON`, `VICTIM_HEAD`, `CUSTOM` ou `NONE`) apparaissent `hologram.duration` secondes. Ils sont envoyés par paquets aux seuls joueurs à moins de `hologram.view-distance` blocs : aucune entité n'existe sur le serveur. Les réglages sont lus à chaque mort.
 
-## Mode réseau
+## Soin au kill
 
-Avec **SHNetwork** installé (et `reseau.actif: true`, valeur par défaut), l'état « mort, en attente de réapparition » est dans MariaDB (table `shdeathspectating_morts` : `uuid`, `since`), partagée entre les serveurs de jeu, et non dans `spectating.yml` :
-
-- la mort et la réapparition s'écrivent en base, sur un fil à part ;
-- au départ d'un joueur, SHNetwork attend que ces écritures soient finies ;
-- à son arrivée sur l'autre serveur, la base est relue : un joueur parti mort réapparaît exactement comme après une déconnexion sur un serveur seul (survie, commande de spawn, vie pleine), au lieu de rester spectateur, sans caméra, sur le serveur d'arrivée ;
-- avec HuskSync, qui réapplique le gamemode du joueur à son arrivée, la réapparition attend la fin de sa synchronisation (`reseau.attente-synchro-secondes` au plus).
-
-`/shdeathspectating import` copie une fois les joueurs encore marqués dans `spectating.yml` vers la base. En mode réseau, `spectating.yml` n'est pas écrit.
-
-Sans SHNetwork, ou sans les clés `reseau` dans la configuration, l'état de mort reste local, dans le fichier `spectating.yml`. Si la base est injoignable, le joueur garde l'état de mort local de son serveur. La table se crée toute seule au démarrage, ou à la main avec `sql/schema.sql`.
+Quand un joueur en tue un autre dans un monde de `soin-au-kill.worlds`, il récupère `soin-au-kill.vie` points de vie (2 points = 1 coeur) au tick suivant, sans dépasser sa vie maximale. Se tuer soi-même ne soigne personne, et une victime tuée à distance (flèche, trident) ne soigne que si `soin-au-kill.projectiles` vaut `true`. Les réglages sont lus à chaque mort.
 
 ## Commandes
 
 | Commande | Alias | Description | Permission |
 |---|---|---|---|
-| `/shdeathspectating import` | — | Copie les morts de `spectating.yml` dans la base partagée (mode réseau). | `shdeathspectating.admin.import` |
-| `/shdeathspectating reload` | — | Relit `config.yml` et `messages.yml`, appliqué aux morts suivantes. En cas d'erreur YAML, l'ancienne configuration reste en place et le fichier fautif est indiqué. La section `reseau` demande un redémarrage. | `shdeathspectating.admin.reload` |
+| `/shdeathspectating reload` | — | Relit `config.yml` et `messages.yml`, appliqué aux morts suivantes. En cas d'erreur YAML, l'ancienne configuration reste en place et le fichier fautif est indiqué. | `shdeathspectating.admin.reload` |
 | `/shdeathspectating respawn <joueur>` | — | Fait réapparaître un joueur resté en état de mort ; refusé s'il n'est pas mort. | `shdeathspectating.admin.respawn` |
 
 La console peut utiliser les trois. `reload` relit aussi les réglages de l'hologramme ; la fonction `features.spectating` demande un redémarrage.
@@ -68,8 +58,6 @@ La console peut utiliser les trois. `reload` relit aussi les réglages de l'holo
 | Permission | Description | Par défaut |
 |---|---|---|
 | `shdeathspectating.admin` | Toutes les sous-commandes de `/shdeathspectating`. | `op` |
-| `shdeathspectating.admin.import` | `/shdeathspectating import`. | `op` |
-| `shdeathspectating.admin.reload` | `/shdeathspectating reload`. | `op` |
 | `shdeathspectating.admin.respawn` | `/shdeathspectating respawn`. | `op` |
 
 ## Configuration
