@@ -113,6 +113,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     // config.yml lu par FichierConfig (complété des options nouvelles du jar, valeurs du jar par défaut)
     private volatile YamlConfiguration config = new YamlConfiguration();
     private String networkSettingsAtStart = "";
+    // features.spectating, lu au démarrage : la fonction demande un redémarrage pour être allumée ou éteinte
+    private boolean spectatingEnabled = true;
+    private Hologram hologram;
 
     @Override
     public void onEnable() {
@@ -131,14 +134,34 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         networkSettingsAtStart = networkSettings();
         loadConfiguration();
         loadMessages();
-        Bukkit.getPluginManager().registerEvents(this, this);
-        createSpectatingFile();
-        packetEventsPresent = Bukkit.getPluginManager().isPluginEnabled("packetevents");
-        enableNetwork();
+        spectatingEnabled = config.getBoolean("features.spectating", true);
+        if (spectatingEnabled) {
+            Bukkit.getPluginManager().registerEvents(this, this);
+            createSpectatingFile();
+            packetEventsPresent = Bukkit.getPluginManager().isPluginEnabled("packetevents");
+            enableNetwork();
+        }
+        enableHologram();
+        getLogger().info("Fonctions : mort en spectateur " + (spectatingEnabled ? "oui" : "non")
+            + ", hologramme de mort " + (hologram == null ? "non" : (config.getBoolean("features.hologram", true) ? "oui" : "éteint")) + ".");
+    }
+
+    /** Hologramme de mort : écouté dès qu'il peut être envoyé, allumé ou éteint par features.hologram (rechargeable). */
+    private void enableHologram() {
+        try {
+            hologram = new Hologram(this, new EntityPackets(), () -> config);
+            Bukkit.getPluginManager().registerEvents(hologram, this);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            hologram = null;
+            getLogger().log(Level.SEVERE, "Ce serveur ne permet pas d'envoyer l'hologramme de mort par paquets : fonction éteinte.", e);
+        }
     }
 
     @Override
     public void onDisable() {
+        if (hologram != null) {
+            hologram.shutdown();
+        }
         // Les ArmorStand de camera ne doivent pas rester dans le monde apres un arret ou un rechargement
         for (ArmorStand stand : playerStands.values()) {
             stand.eject();
@@ -213,7 +236,8 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
      * ajoutée.
      */
     private YamlConfiguration readConfig() throws IOException, InvalidConfigurationException {
-        return FichierConfig.charger(this, "config.yml", "worldWhitelist");
+        return FichierConfig.charger(this, "config.yml", "worldWhitelist", "hologram.worlds", "hologram.lines-with-killer",
+            "hologram.lines-without-killer");
     }
 
     private YamlConfiguration jarFile(String name) {
@@ -374,10 +398,14 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             sender.sendMessage(message("reload-erreur", "{fichier}", "messages.yml", "{erreur}", describe(e)));
             return;
         }
+        boolean spectatingChanged = newConfig.getBoolean("features.spectating", true) != spectatingEnabled;
         config = newConfig;
         loadConfiguration();
         messages = newMessages;
         sender.sendMessage(message("reload-ok"));
+        if (spectatingChanged) {
+            sender.sendMessage(message("reload-fonction"));
+        }
         if (!networkSettings().equals(networkSettingsAtStart)) {
             sender.sendMessage(message("reload-reseau"));
         }

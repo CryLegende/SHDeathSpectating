@@ -5,6 +5,9 @@
 # secondes en spectateur, caméra fixée au point de sa mort, puis réapparaît (commande de spawn, vie pleine).
 # L'exp perdue est lâchée au sol. Avec SHNetwork, l'état « mort » est partagé entre les serveurs : un joueur
 # qui change de serveur pendant ces secondes réapparaît à son arrivée (voir la section 'reseau' en bas du fichier).
+# Le plugin porte aussi l'hologramme de mort : quelques secondes à l'endroit où un joueur meurt, le nom de la victime
+# et celui du tueur dans un text display, et un objet à côté (section 'hologram'). Chaque fonction s'allume ou
+# s'éteint dans 'features' : un serveur peut n'avoir que l'hologramme.
 #
 # Commandes (la console peut les utiliser) :
 #   /shdeathspectating import          Copie les morts de spectating.yml dans la base partagée (mode réseau, une seule fois).
@@ -23,6 +26,12 @@
 # Les messages de la commande sont dans 'messages.yml'.
 #
 # ======================================================================== #
+
+# Fonctions du plugin. 'spectating' (mort en spectateur, spectating.yml, mode réseau) demande un redémarrage pour
+# changer ; 'hologram' se change avec /shdeathspectating reload.
+features:
+  spectating: true
+  hologram: true
 
 spectatingDuration: 6 # Durée du mode spectateur en secondes
 expLossPercentage: 10 # En pourcentage, donc la le joueur perdra 10% de son exp
@@ -43,6 +52,47 @@ worldWhitelist:
 deathSound: "BLOCK_NOTE_BLOCK_BASS 0.35 0.6"
 # Masque côté client le menu de choix de joueur du mode spectateur (true par défaut). À false, le joueur mort voit ce menu.
 hideSpectatorMenu: true
+
+# Hologramme de mort. Seules les morts dans les mondes de 'worlds' sont concernées, celles du jeu comme celles de la mort
+# en spectateur. Réglages lus à chaque mort. Lignes : MiniMessage ou codes & (%victim%, %killer%, placeholders
+# PlaceholderAPI). Le texte et l'objet n'existent que chez les joueurs à moins de 'view-distance' blocs.
+hologram:
+  worlds:
+    - "world"
+    - "world_nether"
+  duration: 10 # En secondes
+  view-distance: 48 # En blocs : les joueurs plus loin ne le voient pas
+
+  # Texte si le tueur n'est pas un joueur ou est inconnu
+  unknown-killer-placeholder: "les forces de la nature"
+
+  lines-with-killer:
+    - "<dark_gray><bold>« </bold><red>%victim%</red> <white>est mort</white> <dark_gray><bold>»</bold>"
+    - "<gray><italic>(( Tué par </italic><gold><italic>%killer%</italic><gray><italic> ))</italic>"
+
+  lines-without-killer:
+    - "<red>%victim%</red> <white>est mort</white>"
+
+  text:
+    y-offset: 0.6 # Hauteur par rapport à la position de mort du joueur
+    background-color: "transparent" # 'transparent', 'R,G,B' (ex: "0,0,0"), ou 'A,R,G,B' (ex: "128,255,0,0" pour rouge semi-transparent)
+    billboard: VERTICAL # FIXED, VERTICAL, HORIZONTAL, CENTER
+    alignment: CENTER # LEFT, RIGHT, CENTER
+    shadow: true
+    see-through: false
+
+  item:
+    type: WEAPON # NONE, WEAPON (objet en main du tueur), VICTIM_HEAD (tête de la victime), CUSTOM (custom-item-stack)
+    y-offset: 0.8 # Hauteur par rapport au texte (total = text.y-offset + item.y-offset)
+    billboard: VERTICAL
+    scale:
+      x: 0.4
+      y: 0.4
+      z: 0.4
+    # custom-item-stack: # Seulement pour type: CUSTOM, objet sérialisé par Bukkit
+    #   ==: org.bukkit.inventory.ItemStack
+    #   v: 4440
+    #   type: DIAMOND_SWORD
 
 # Mode réseau. Actif seulement si SHNetwork est installé et 'actif' vaut true : l'état « mort, en attente de
 # réapparition » est alors écrit dans la base partagée (table shdeathspectating_morts : uuid, since) au lieu de

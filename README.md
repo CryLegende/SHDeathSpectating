@@ -14,14 +14,16 @@
 
 ## Présentation
 
-Remplace l'écran de mort : quelques secondes en spectateur avant la réapparition, avec perte d'exp.
+Écran de mort : quelques secondes en spectateur avant la réapparition, avec perte d'exp, et hologramme de mort à l'endroit où un joueur meurt.
 
-Utilisé sur : **Opale**.
+Utilisé sur : **Opale · Lobby**.
+
+Deux fonctions, chacune allumée ou éteinte dans `features` de `config.yml` : `spectating` (la mort en spectateur ; le lobby ne l'a pas) et `hologram` (l'hologramme de mort).
 
 ## Dépendances
 
 - Obligatoires : aucune
-- Optionnelles : `packetevents` (masque le menu de choix de joueur du mode spectateur), `SHNetwork` (mode réseau), `HuskSync`
+- Optionnelles : `packetevents` (masque le menu de choix de joueur du mode spectateur), `PlaceholderAPI` (lignes de l'hologramme), `SHNetwork` (mode réseau), `HuskSync`
 
 ## Fonctionnement
 
@@ -33,6 +35,10 @@ Le coup mortel est annulé : le joueur ne meurt pas vraiment, donc l'écran de m
 - une perte d'exp de `expLossPercentage` %, lâchée au sol.
 
 Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la mort et tournée vers le responsable, et la réapparition par `spawnCommand` (tout de suite si un autre plugin refuse l'apparition de la caméra). Un joueur mort ne peut être téléporté que par le plugin : les téléportations des autres plugins sont refusées jusqu'à sa réapparition. Clients de la 1.19.4 à la dernière version (via ViaVersion).
+
+## Hologramme de mort
+
+À chaque mort dans un monde de `hologram.worlds` (celle du jeu comme la mort en spectateur du plugin), un text display avec le nom de la victime et celui du tueur (`lines-with-killer`, `lines-without-killer`, MiniMessage ou codes `&`, placeholders `%victim%`, `%killer%` et ceux de PlaceholderAPI) et, au-dessus, un item display (`hologram.item.type` : `WEAPON`, `VICTIM_HEAD`, `CUSTOM` ou `NONE`) apparaissent `hologram.duration` secondes. Ils sont envoyés par paquets aux seuls joueurs à moins de `hologram.view-distance` blocs : aucune entité n'existe sur le serveur. Les réglages sont lus à chaque mort.
 
 ## Mode réseau
 
@@ -55,7 +61,7 @@ Sans SHNetwork, ou sans les clés `reseau` dans la configuration, l'état de mor
 | `/shdeathspectating reload` | — | Relit `config.yml` et `messages.yml`, appliqué aux morts suivantes. En cas d'erreur YAML, l'ancienne configuration reste en place et le fichier fautif est indiqué. La section `reseau` demande un redémarrage. | `shdeathspectating.admin.reload` |
 | `/shdeathspectating respawn <joueur>` | — | Fait réapparaître un joueur resté en état de mort ; refusé s'il n'est pas mort. | `shdeathspectating.admin.respawn` |
 
-La console peut utiliser les trois.
+La console peut utiliser les trois. `reload` relit aussi les réglages de l'hologramme ; la fonction `features.spectating` demande un redémarrage.
 
 ## Permissions
 
