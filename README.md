@@ -51,13 +51,14 @@ Quand un joueur en tue un autre dans un monde de `soin-au-kill.worlds`, il récu
 | `/shdeathspectating reload` | — | Relit `config.yml` et `messages.yml`, appliqué aux morts suivantes. En cas d'erreur YAML, l'ancienne configuration reste en place et le fichier fautif est indiqué. | `shdeathspectating.admin.reload` |
 | `/shdeathspectating respawn <joueur>` | — | Fait réapparaître un joueur resté en état de mort ; refusé s'il n'est pas mort. | `shdeathspectating.admin.respawn` |
 
-La console peut utiliser les trois. `reload` relit aussi les réglages de l'hologramme ; la fonction `features.spectating` demande un redémarrage.
+La console peut utiliser les deux. `reload` relit aussi les réglages de l'hologramme ; la fonction `features.spectating` demande un redémarrage.
 
 ## Permissions
 
 | Permission | Description | Par défaut |
 |---|---|---|
 | `shdeathspectating.admin` | Toutes les sous-commandes de `/shdeathspectating`. | `op` |
+| `shdeathspectating.admin.reload` | `/shdeathspectating reload`. | `op` |
 | `shdeathspectating.admin.respawn` | `/shdeathspectating respawn`. | `op` |
 
 ## Configuration
