@@ -66,7 +66,7 @@ final class Hologram implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         YamlConfiguration config = this.config.get();
         if (!config.getBoolean("features.hologram", true)) {
@@ -78,7 +78,8 @@ final class Hologram implements Listener {
             return;
         }
         try {
-            show(config, victim, victim.getKiller());
+            // Tué par sa propre flèche ou sa propre TNT : personne d'autre à nommer
+            show(config, victim, victim.equals(victim.getKiller()) ? null : victim.getKiller());
         } catch (Throwable e) {
             // Éléments internes du serveur changés : plus d'hologramme, la mort elle-même n'est jamais touchée
             if (!failureLogged) {

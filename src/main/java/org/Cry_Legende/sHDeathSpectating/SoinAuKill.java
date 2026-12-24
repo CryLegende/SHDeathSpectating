@@ -7,9 +7,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.tag.DamageTypeTags;
 
 import java.util.function.Supplier;
 
@@ -27,7 +27,7 @@ final class SoinAuKill implements Listener {
         this.config = config;
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         YamlConfiguration config = this.config.get();
         if (!config.getBoolean("features.soin-au-kill", false)) {
@@ -41,8 +41,8 @@ final class SoinAuKill implements Listener {
         if (!config.getStringList("soin-au-kill.worlds").contains(victime.getWorld().getName())) {
             return;
         }
-        EntityDamageEvent cause = victime.getLastDamageCause();
-        if (cause != null && cause.getCause() == EntityDamageEvent.DamageCause.PROJECTILE
+        // La source de cette mort, et non getLastDamageCause() : le coup mortel d'une mort factice est annulé, il n'y est pas
+        if (DamageTypeTags.IS_PROJECTILE.isTagged(event.getDamageSource().getDamageType())
             && !config.getBoolean("soin-au-kill.projectiles", false)) {
             return;
         }
