@@ -2,6 +2,7 @@ package org.Cry_Legende.sHDeathSpectating;
 
 
 
+import org.Cry_Legende.socle.NomsJeu;
 import org.bukkit.Location;
 
 import org.bukkit.NamespacedKey;

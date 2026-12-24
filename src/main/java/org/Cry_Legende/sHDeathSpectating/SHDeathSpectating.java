@@ -1,8 +1,13 @@
 package org.Cry_Legende.sHDeathSpectating;
 
+import io.papermc.paper.registry.TypedKey;
+import io.papermc.paper.registry.RegistryKey;
+import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.DeathProtection;
 import io.papermc.paper.datacomponent.item.consumable.ConsumeEffect;
+import org.Cry_Legende.socle.FichierConfig;
+import org.Cry_Legende.socle.Socle;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -110,6 +115,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
+        Socle.demarrer(this);
         serverThread = Thread.currentThread();
         try {
             config = readConfig();
@@ -516,11 +522,13 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
                 player.addPotionEffects(apply.effects());
             }
         } else if (effect instanceof ConsumeEffect.RemoveStatusEffects remove) {
-            for (PotionEffectType type : remove.removeEffects().resolve(Registry.EFFECT)) {
-                player.removePotionEffect(type);
+            Registry<PotionEffectType> effets = RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT);
+            for (TypedKey<PotionEffectType> cle : remove.removeEffects().values()) {
+                PotionEffectType type = effets.get(cle);
+                if (type != null) player.removePotionEffect(type);
             }
         } else if (effect instanceof ConsumeEffect.PlaySound sound) {
-            player.getWorld().playSound(player.getLocation(), sound.sound().asString(), SoundCategory.PLAYERS, 1.0f, 1.0f);
+            player.getWorld().playSound(player.getLocation(), sound.sound(), SoundCategory.PLAYERS, 1.0f, 1.0f);
         }
     }
 
