@@ -653,8 +653,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private void freePlayer(Player player) {
         ArmorStand armorStand = playerStands.remove(player.getUniqueId());
         if (armorStand != null) {
-            // La vue d'abord : retirer la caméra d'un joueur qui regarde encore par elle laisse son écran bloqué
-            if (armorStand.equals(player.getSpectatorTarget())) {
+            // La vue d'abord : retirer la caméra d'un joueur qui regarde encore par elle laisse son écran bloqué. Le serveur ne la
+            // rend ainsi qu'à un spectateur : à un joueur sorti de ce mode (staff, autre plugin), il la rend seul au tick suivant
+            if (player.getGameMode() == GameMode.SPECTATOR && armorStand.equals(player.getSpectatorTarget())) {
                 player.setSpectatorTarget(player);
             }
             armorStand.eject();
