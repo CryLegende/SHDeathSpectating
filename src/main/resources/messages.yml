@@ -1,9 +1,9 @@
-# Messages de SHDeathSpectating de la commande d'administration. Couleurs avec &.
+# Messages de la commande d'administration de SHDeathSpectating. Couleurs avec & et &#RRVVBB.
 # Les textes de la mort elle-même (sous-titre, message, commande bloquée) sont dans config.yml.
 # Variables : {sous-commandes} (usage-liste), {fichier} et {erreur} (reload-erreur), {joueur}.
 
 usage-liste: "&7&l« &c&lSH &8&l» &cUsage&7 : &c/shdeathspectating &7<{sous-commandes}>"
-pas-de-permission: "&7&l« &c&lSH &8&l» &cTu n'as pas la permission&7 d'utiliser cette commande."
+pas-de-permission: "&7&l« &c&lSH &8&l» &cVous n'avez pas la permission&7 d'utiliser cette commande."
 
 reload-ok: "&7&l« &a&lSH &8&l» &7Configuration &arechargée&7."
 reload-erreur: "&7&l« &c&lSH &8&l» &cRechargement refusé&7 : &c{fichier}&7 est invalide, l'ancienne configuration reste en place. &c{erreur}"

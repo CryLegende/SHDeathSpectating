@@ -400,7 +400,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         deathTitleStay = Math.max(0, config.getInt("deathTitleStay", 70));
         deathTitleFadeOut = Math.max(0, config.getInt("deathTitleFadeOut", 20));
         spawnCommand = config.getString("spawnCommand", "/spawn %player%");
-        deathMessage = Couleurs.codes(config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time} secondes"));
+        deathMessage = Couleurs.codes(config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes mort&7, réapparition dans &c{time} secondes"));
         commandBlockedMessage = Couleurs.codes(config.getString("commandBlockedMessage", "&cVous ne pouvez pas exécuter de commandes en étant mort."));
         String texteSon = config.getString("deathSound", "BLOCK_NOTE_BLOCK_BASS 0.35 0.6");
         deathSound = Son.lire(texteSon);

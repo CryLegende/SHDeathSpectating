@@ -13,8 +13,7 @@
 #   /shdeathspectating reload          Relit config.yml et messages.yml. Appliqué aux morts suivantes ; une mort en cours
 #                                      garde sa durée. En cas d'erreur YAML, l'ancienne configuration reste en place et
 #                                      le fichier fautif est indiqué.
-#   /shdeathspectating respawn <joueur>  Fait réapparaître un joueur resté en état de mort (spectateur sans caméra, mort
-#                                      sur un autre serveur). Refusé s'il n'est pas mort.
+#   /shdeathspectating respawn <joueur>  Fait réapparaître tout de suite un joueur mort. Refusé s'il n'est pas mort.
 #
 # Permissions :
 #   shdeathspectating.admin           Toutes les sous-commandes (par défaut : op).
@@ -25,12 +24,11 @@
 #
 # ======================================================================== #
 
-# Fonctions du plugin. 'spectating' (mort en spectateur, spectating.yml) demande un redémarrage pour
-# changer ; 'hologram' se change avec /shdeathspectating reload.
+# Fonctions du plugin. 'spectating' (mort en spectateur) demande un redémarrage pour changer ; 'hologram' et
+# 'soin-au-kill' se changent avec /shdeathspectating reload.
 features:
   spectating: true
   hologram: true
-  # Soin au kill ; se change avec /shdeathspectating reload.
   soin-au-kill: false
 
 # Soin au kill. Seules les morts dans les mondes de 'worlds' comptent. Un joueur qui se tue lui-même ne soigne personne.
@@ -42,8 +40,10 @@ soin-au-kill:
   # false : une victime tuée à distance (flèche, trident...) ne soigne pas le tueur.
   projectiles: false
 
-spectatingDuration: 6 # Durée du mode spectateur en secondes
-expLossPercentage: 10 # En pourcentage, donc la le joueur perdra 10% de son exp
+spectatingDuration: 6 # Durée du mode spectateur, en secondes
+# Part de son exp que le joueur lâche au sol, en pourcentage (10 = 10 %). Rien n'est perdu quand l'inventaire est gardé
+# (règle du jeu keep_inventory, ou un autre plugin qui le garde).
+expLossPercentage: 10
 deathTitle: '' # Titre affiché à la mort, au-dessus du sous-titre (vide = aucun)
 deathSubtitle: '&8&l« &c&lVous êtes mort &8&l»' # Sous-titre affiché à la mort
 # Durées du titre de mort, en ticks (20 ticks = 1 seconde) : apparition, affichage, disparition
@@ -51,12 +51,12 @@ deathTitleFadeIn: 10
 deathTitleStay: 70
 deathTitleFadeOut: 20
 spawnCommand: spawn %player% # Commande pour la réapparition
-deathMessage: '&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time}
-  secondes' # Message de mort
+deathMessage: '&7&l« &c&lSH &8&l» &cVous êtes mort&7, réapparition dans &c{time} secondes' # Message de mort
 commandBlockedMessage: '&cVous ne pouvez pas exécuter de commandes en étant mort.'
+# Mondes où la mort se passe en spectateur. Ailleurs, c'est la mort du jeu.
 worldWhitelist:
-- world
-- world_nether
+  - world
+  - world_nether
 # Son de la mort, entendu par le joueur mort seul (son d'échec) : « NOM [volume] [hauteur] », vide ou none = muet
 deathSound: "BLOCK_NOTE_BLOCK_BASS 0.35 0.6"
 # Masque côté client le menu de choix de joueur du mode spectateur (true par défaut). À false, le joueur mort voit ce menu.

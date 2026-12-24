@@ -30,11 +30,13 @@ Trois fonctions, chacune allumée ou éteinte dans `features` de `config.yml` : 
 Le coup mortel est annulé : le joueur ne meurt pas vraiment, donc l'écran de mort et le rechargement du monde n'existent pas. Le plugin refait ce que le jeu fait à la mort, dans les mondes de `worldWhitelist` :
 
 - le Totem d'immortalité (tout objet portant le composant `death_protection`), sauf pour les dégâts qui traversent l'invulnérabilité (vide, `/kill`) ;
-- la Malédiction de disparition (détruit l'objet), sans `keepInventory` ;
-- les drops (l'objet tenu au curseur et la grille de fabrication y comptent, l'inventaire ouvert est fermé), `keepInventory`, les statistiques et le tueur (`getKiller()`), avec un vrai `PlayerDeathEvent` portant la vraie source de dégâts ;
-- une perte d'exp de `expLossPercentage` %, lâchée au sol.
+- la Malédiction de disparition (l'objet disparaît au lieu de tomber), sauf si l'inventaire est gardé ;
+- les drops (l'objet tenu au curseur et la grille de fabrication y comptent, l'inventaire ouvert est fermé), `keepInventory`, les statistiques, le tueur (`getKiller()`) et le lieu de la mort pour la boussole de récupération, avec un vrai `PlayerDeathEvent` portant la vraie source de dégâts ;
+- une perte d'exp de `expLossPercentage` %, lâchée au sol, sauf si l'inventaire est gardé.
 
-Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la mort et tournée vers le responsable, et la réapparition par `spawnCommand` (tout de suite si un autre plugin refuse l'apparition de la caméra). Un joueur mort ne peut être téléporté que par le plugin : les téléportations des autres plugins sont refusées jusqu'à sa réapparition. Clients de la 1.19.4 à la dernière version (via ViaVersion).
+Les autres plugins agissent sur cet événement comme sur celui du jeu : garder l'inventaire (`setKeepInventory`) ou quelques objets (`getItemsToKeep`), changer les drops et l'exp, ou annuler la mort (le joueur vit et n'a rien perdu).
+
+Puis `spectatingDuration` secondes en spectateur, caméra fixée au point de la mort et tournée vers le responsable, et la réapparition par `spawnCommand` (tout de suite si un autre plugin refuse l'apparition de la caméra). Un joueur mort ne peut plus être blessé (vide et `/kill` compris) et n'est téléporté que par le plugin : les téléportations des autres plugins sont refusées jusqu'à sa réapparition. S'il part pendant ces secondes, ou si le serveur s'arrête, une marque dans ses propres données le fait réapparaître à son retour. Clients de la 1.19.4 à la dernière version (via ViaVersion).
 
 ## Hologramme de mort
 
@@ -49,7 +51,7 @@ Quand un joueur en tue un autre dans un monde de `soin-au-kill.worlds`, il récu
 | Commande | Alias | Description | Permission |
 |---|---|---|---|
 | `/shdeathspectating reload` | — | Relit `config.yml` et `messages.yml`, appliqué aux morts suivantes. En cas d'erreur YAML, l'ancienne configuration reste en place et le fichier fautif est indiqué. | `shdeathspectating.admin.reload` |
-| `/shdeathspectating respawn <joueur>` | — | Fait réapparaître un joueur resté en état de mort ; refusé s'il n'est pas mort. | `shdeathspectating.admin.respawn` |
+| `/shdeathspectating respawn <joueur>` | — | Fait réapparaître tout de suite un joueur mort ; refusé s'il n'est pas mort. | `shdeathspectating.admin.respawn` |
 
 La console peut utiliser les deux. `reload` relit aussi les réglages de l'hologramme ; la fonction `features.spectating` demande un redémarrage.
 
