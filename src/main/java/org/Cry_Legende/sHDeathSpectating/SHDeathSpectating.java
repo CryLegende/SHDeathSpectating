@@ -441,12 +441,12 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     /** Coup mortel annulé en amont : la protection de mort (totem) passe avant la mort, comme en vanilla. Fil principal. */
     private void resolveLethalDamage(Player player, DamageSource source) {
-        if (tryDeathProtection(player, source)) return;
         boolean cameraReady;
         try {
-            if (!handlePlayerDeath(player, source)) return;
+            if (tryDeathProtection(player, source) || !handlePlayerDeath(player, source)) return;
             cameraReady = immobilizePlayer(player);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
+            // LinkageError : une version du serveur a changé la création de ces événements, faite avant que rien ne soit retiré au joueur
             getLogger().log(Level.SEVERE, "Mort de " + player.getName() + " interrompue en cours de route, réapparition immédiate.", e);
             cameraReady = false;
         }
