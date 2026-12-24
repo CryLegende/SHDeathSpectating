@@ -1,28 +1,26 @@
 package org.Cry_Legende.sHDeathSpectating;
 
-import io.papermc.paper.registry.TypedKey;
-import io.papermc.paper.registry.RegistryKey;
-import io.papermc.paper.registry.RegistryAccess;
+import com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent;
+import com.destroystokyo.paper.event.player.PlayerStopSpectatingEntityEvent;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.DeathProtection;
 import io.papermc.paper.datacomponent.item.consumable.ConsumeEffect;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
+import io.papermc.paper.registry.TypedKey;
+import net.kyori.adventure.text.Component;
 import org.Cry_Legende.socle.Couleurs;
 import org.Cry_Legende.socle.FichierConfig;
 import org.Cry_Legende.socle.Socle;
-import org.bukkit.damage.DamageSource;
-import org.bukkit.event.entity.EntityResurrectEvent;
-import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.potion.PotionEffectType;
-import org.bukkit.tag.DamageTypeTags;
-import com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent;
-import com.destroystokyo.paper.event.player.PlayerStopSpectatingEntityEvent;
-import net.kyori.adventure.text.Component;
 import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ExperienceOrb;
@@ -31,21 +29,24 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.vehicle.VehicleExitEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerTeleportEvent;
-import org.bukkit.enchantments.Enchantment;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.tag.DamageTypeTags;
 
 import java.io.File;
 import java.io.IOException;
@@ -66,10 +67,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private static volatile Thread serverThread;
 
     /** Vrai uniquement sur le fil principal du serveur (jamais sur le fil d'un monde ou d'une région). */
-    public static boolean onServerThread() {
+    private static boolean onServerThread() {
         return Thread.currentThread() == serverThread;
     }
-
 
     // Relus par /shdeathspectating reload, lus depuis le fil principal et celui des mondes
     private volatile int spectatingDuration;
@@ -85,8 +85,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private volatile String commandBlockedMessage;
     private volatile Son deathSound;
     private volatile Set<String> worldWhitelist;
-    // Lues et écrites aussi depuis le thread d'un monde (dégâts reçus pendant son tick), d'où les collections concurrentes.
-    private final Map<UUID, Location> playerLocations = new ConcurrentHashMap<>();
+    // Lues et écrites aussi depuis le fil d'un monde (dégâts reçus pendant son tick), d'où les collections concurrentes.
+    /** Joueurs morts, du coup mortel à leur réapparition. */
+    private final Set<UUID> dead = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Entity> playerAttackers = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitRunnable> respawnTasks = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitRunnable> cameraLockTasks = new ConcurrentHashMap<>();
@@ -160,7 +161,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         if (hologram != null) {
             hologram.shutdown();
         }
-        // Les ArmorStand de camera ne doivent pas rester dans le monde apres un arret ou un rechargement
+        // Les ArmorStand de caméra ne restent pas dans le monde. Un joueur mort à l'arrêt du serveur réapparaît à son retour.
         for (ArmorStand stand : playerStands.values()) {
             stand.eject();
             stand.remove();
@@ -289,8 +290,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     }
 
     /**
-     * Relit config.yml et messages.yml. Un fichier invalide laisse l'ancienne configuration en place. spectating.yml
-     * (données) n'est pas relu.
+     * Relit config.yml et messages.yml. Un fichier invalide laisse l'ancienne configuration en place.
      */
     private void reloadCommand(CommandSender sender) {
         YamlConfiguration newConfig;
@@ -318,37 +318,25 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     }
 
     /**
-     * Force la réapparition d'un joueur resté en état de mort (spectateur sans caméra, mort d'un autre serveur, synchronisation
-     * perdue). Refusé pour un joueur qui n'est pas mort.
+     * Force la réapparition d'un joueur resté en état de mort (spectateur sans caméra). Refusé pour un joueur qui n'est
+     * pas mort.
      */
     private void respawnCommand(CommandSender sender, String name) {
         Player target = Bukkit.getPlayerExact(name);
         if (target == null) {
             sender.sendMessage(message("joueur-introuvable", "{joueur}", name));
-            return;
-        }
-        UUID id = target.getUniqueId();
-        boolean dead = playerStands.containsKey(id) || playerLocations.containsKey(id)
-            || respawnTasks.containsKey(id) || spectatingConfig.getBoolean(id.toString());
-        if (dead) {
-            forceRespawn(sender, target);
+        } else if (dead.contains(target.getUniqueId()) || spectatingConfig.getBoolean(target.getUniqueId().toString())) {
+            respawnPlayer(target);
+            sender.sendMessage(message("respawn-ok", "{joueur}", target.getName()));
         } else {
             sender.sendMessage(message("respawn-pas-mort", "{joueur}", target.getName()));
         }
     }
 
-    private void forceRespawn(CommandSender sender, Player target) {
-        if (!target.isOnline()) return;
-        BukkitRunnable pending = respawnTasks.remove(target.getUniqueId());
-        if (pending != null) pending.cancel();
-        respawnPlayer(target);
-        sender.sendMessage(message("respawn-ok", "{joueur}", target.getName()));
-    }
-
     // Le client n'ouvre le menu spectateur que si sa propre entrée de tab-list annonce le
     // gamemode 3. On lui envoie donc une entrée corrigée juste après le passage en GM3 :
     // un paquet par mort, adressé au seul joueur mort, plutôt qu'un listener permanent sur
-    // PLAYER_INFO qui taxerait tout le trafic tab-list du serveur (TAB, vanish, etc.).
+    // PLAYER_INFO qui taxerait tout le trafic tab-list du serveur.
     // Le gamemode serveur, la caméra et la visibilité pour les autres joueurs ne changent pas.
     private void sendMaskedGameMode(Player player) {
         if (!hideSpectatorMenu || spectatorMaskFailed) return;
@@ -426,25 +414,30 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityDamage(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
-        if (!worldWhitelist.contains(player.getWorld().getName())) return;
-
-        if (player.getHealth() - event.getFinalDamage() <= 0) {
+        UUID playerId = player.getUniqueId();
+        if (dead.contains(playerId)) {
+            // Le vide et /kill blessent aussi un spectateur : sans ce refus, un joueur mort dans le vide mourrait encore à
+            // chaque tick, et sa réapparition serait repoussée d'autant
             event.setCancelled(true);
-            final DamageSource source = event.getDamageSource();
-            if (onServerThread()) {
-                resolveLethalDamage(player, source);
-                return;
-            }
-            // Dégâts reçus pendant le tick d'un monde : la mort (gamemode, caméra, inventaire, événement de mort) passe par le thread principal
-            UUID playerId = player.getUniqueId();
-            if (!pendingDeaths.add(playerId)) return;
-            Bukkit.getScheduler().runTask(this, () -> {
-                pendingDeaths.remove(playerId);
-                if (player.isOnline()) {
-                    resolveLethalDamage(player, source);
-                }
-            });
+            return;
         }
+        if (!worldWhitelist.contains(player.getWorld().getName())) return;
+        if (player.getHealth() - event.getFinalDamage() > 0) return;
+
+        event.setCancelled(true);
+        final DamageSource source = event.getDamageSource();
+        if (onServerThread()) {
+            resolveLethalDamage(player, source);
+            return;
+        }
+        // Dégâts reçus pendant le tick d'un monde : la mort (gamemode, caméra, inventaire, événement de mort) passe par le fil principal
+        if (!pendingDeaths.add(playerId)) return;
+        Bukkit.getScheduler().runTask(this, () -> {
+            pendingDeaths.remove(playerId);
+            if (Bukkit.getPlayer(playerId) == player) {
+                resolveLethalDamage(player, source);
+            }
+        });
     }
 
     /** Coup mortel annulé en amont : la protection de mort (totem) passe avant la mort, comme en vanilla. Fil principal. */
@@ -452,18 +445,18 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         if (tryDeathProtection(player, source)) return;
         boolean cameraReady;
         try {
-            cameraReady = handlePlayerDeath(player, source);
+            if (!handlePlayerDeath(player, source)) return;
+            cameraReady = immobilizePlayer(player);
         } catch (RuntimeException e) {
             getLogger().log(Level.SEVERE, "Mort de " + player.getName() + " interrompue en cours de route, réapparition immédiate.", e);
             cameraReady = false;
         }
         if (!cameraReady) {
             // Sans caméra, le joueur resterait en spectateur libre et sans minuterie de réapparition
-            BukkitRunnable pending = respawnTasks.remove(player.getUniqueId());
-            if (pending != null) pending.cancel();
             respawnPlayer(player);
             return;
         }
+        player.sendMessage(deathMessage.replace("{time}", String.valueOf(spectatingDuration / 20)));
         scheduleRespawnAndFollowTasks(player);
     }
 
@@ -534,139 +527,101 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    /** Rend faux si la caméra n'a pas pu être posée : l'appelant fait alors réapparaître le joueur tout de suite. */
+    /**
+     * La mort, dans l'ordre du jeu : événement, objets, exp, statistiques, puis le mode spectateur. Faux quand un autre
+     * plugin a annulé l'événement : le joueur vit et n'a rien perdu.
+     */
     private boolean handlePlayerDeath(Player player, DamageSource source) {
+        UUID playerId = player.getUniqueId();
         // Comme à une vraie mort : l'objet tenu au curseur et la grille de fabrication reviennent à l'inventaire,
         // donc au relevé des drops ci-dessous, au lieu de survivre à la mort
         player.closeInventory(InventoryCloseEvent.Reason.DEATH);
-        player.setGameMode(GameMode.SPECTATOR);
-        sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
-        player.sendTitle(deathTitle, deathSubtitle, deathTitleFadeIn, deathTitleStay, deathTitleFadeOut);
-        playerLocations.put(player.getUniqueId(), player.getLocation());
-        Son son = deathSound;
-        if (son != null) son.jouer(player);
-
-        player.setStatistic(Statistic.DEATHS, player.getStatistic(Statistic.DEATHS) + 1);
-        // Responsable du coup mortel (le tireur pour une flèche) : la caméra se tourne vers lui
+        dead.add(playerId);
+        // Responsable du coup mortel (le tireur pour une flèche) : getKiller() le donne, la caméra se tourne vers lui
         Entity attacker = source.getCausingEntity();
-        if (attacker != null) {
-            playerAttackers.put(player.getUniqueId(), attacker);
-        } else {
-            playerAttackers.remove(player.getUniqueId());
-        }
         if (attacker instanceof Player attackerPlayer) {
-            attackerPlayer.setStatistic(Statistic.PLAYER_KILLS, attackerPlayer.getStatistic(Statistic.PLAYER_KILLS) + 1);
-            // Les plugins qui lisent getKiller() sur l'événement de mort (hologramme) y retrouvent le tueur
             player.setKiller(attackerPlayer);
         }
 
-        // Comme en vanilla : sans keepInventory, la Malédiction de disparition détruit l'objet au lieu de le lâcher.
-        // La mort réelle étant annulée, ce passage vanilla n'a pas lieu : il est refait ici, avant la liste des drops.
-        if (!player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY)) {
-            destroyVanishingItems(player.getInventory());
+        World world = player.getWorld();
+        Location place = player.getLocation();
+        PlayerInventory inventory = player.getInventory();
+        PlayerDeathEvent death = createDeathEvent(player, source);
+        Bukkit.getPluginManager().callEvent(death);
+        if (death.isCancelled()) {
+            dead.remove(playerId);
+            player.setHealth(death.getReviveHealth());
+            return false;
         }
 
-        List<ItemStack> playerInventoryItems = new ArrayList<>();
-        // getContents() renvoie aussi l'armure et la main secondaire, ajoutées plus bas : on ne prend que le stockage
-        for (ItemStack item : player.getInventory().getStorageContents()) {
-            if (item != null && item.getType() != Material.AIR) {
-                playerInventoryItems.add(item.clone());
+        if (!death.getKeepInventory()) {
+            // L'inventaire se vide avant que rien ne tombe : une erreur en route ne laisse jamais un objet en double
+            ItemStack[] contents = inventory.getContents();
+            ObjetsDeMort.vider(contents, death.getItemsToKeep());
+            inventory.setContents(contents);
+            // Un objet à garder que le joueur ne portait pas lui est donné
+            inventory.addItem(death.getItemsToKeep().stream().filter(item -> item != null && !item.isEmpty()).toArray(ItemStack[]::new));
+
+            int droppedExp = death.getDroppedExp();
+            if (droppedExp > 0) {
+                setTotalExperience(player, Math.max(0, player.calculateTotalExperiencePoints() - droppedExp));
+                // Valeur posée avant l'apparition : les plugins qui regroupent les orbes lisent la bonne quantité
+                world.spawn(place, ExperienceOrb.class, orb -> orb.setExperience(droppedExp));
             }
         }
-        for (ItemStack armorItem : player.getInventory().getArmorContents()) {
-            if (armorItem != null && armorItem.getType() != Material.AIR) {
-                playerInventoryItems.add(armorItem.clone());
+        // Inventaire gardé compris : un plugin qui ne garde qu'une partie des objets laisse tomber les autres
+        for (ItemStack drop : death.getDrops()) {
+            if (drop != null && !drop.isEmpty()) {
+                world.dropItemNaturally(place, drop);
             }
         }
-        ItemStack offHandItem = player.getInventory().getItemInOffHand();
-        if (offHandItem != null && offHandItem.getType() != Material.AIR) {
-            playerInventoryItems.add(offHandItem.clone());
+
+        player.incrementStatistic(Statistic.DEATHS);
+        Player killer = player.getKiller();
+        if (killer != null && !killer.equals(player)) {
+            killer.incrementStatistic(Statistic.PLAYER_KILLS);
         }
+        // Pour la boussole de récupération
+        player.setLastDeathLocation(place);
 
-        int expToDropBasedOnConfig = PerteExperience.aLacher(player.calculateTotalExperiencePoints(), expLossPercentage);
-        PlayerDeathEvent deathEvent = createDeathEvent(player, playerInventoryItems, source);
-        if (!player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY)) {
-            deathEvent.setDroppedExp(expToDropBasedOnConfig);
+        markDead(playerId);
+        player.setGameMode(GameMode.SPECTATOR);
+        sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
+        player.sendTitle(deathTitle, deathSubtitle, deathTitleFadeIn, deathTitleStay, deathTitleFadeOut);
+        Son sound = deathSound;
+        if (sound != null) sound.jouer(player);
+        if (attacker != null) {
+            playerAttackers.put(playerId, attacker);
         }
+        return true;
+    }
 
-        Location playerDeathLocation = player.getLocation().clone();
-        Bukkit.getPluginManager().callEvent(deathEvent);
-
-        boolean cameraReady = immobilizePlayer(player); // Cette méthode s'occupe de l'ArmorStand et du spectating
-        if (cameraReady) {
-            player.sendMessage(deathMessage.replace("{time}", String.valueOf(spectatingDuration / 20)));
-        }
-
-        boolean effectiveKeepInventory = player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY) || deathEvent.getKeepInventory();
-
-        if (!effectiveKeepInventory) {
-            if (!deathEvent.getDrops().isEmpty()) {
-                for (ItemStack itemToDrop : deathEvent.getDrops()) {
-                    if (itemToDrop != null && itemToDrop.getType() != Material.AIR) {
-                        player.getWorld().dropItemNaturally(playerDeathLocation, itemToDrop);
-                    }
+    /**
+     * L'événement de mort tel que le jeu l'enverrait : la vraie source (les autres plugins y lisent la cause et le
+     * responsable), la règle keepInventory annoncée, et dans les drops tout ce que porte le joueur, sauf un objet sous
+     * Malédiction de disparition, qui part avec l'inventaire sans tomber. Message vide : rien n'est annoncé dans le chat.
+     */
+    private PlayerDeathEvent createDeathEvent(Player player, DamageSource source) {
+        boolean keepInventory = Boolean.TRUE.equals(player.getWorld().getGameRuleValue(GameRules.KEEP_INVENTORY));
+        List<ItemStack> drops = new ArrayList<>();
+        if (!keepInventory) {
+            for (ItemStack item : player.getInventory().getContents()) {
+                if (item != null && !item.isEmpty() && !item.containsEnchantment(Enchantment.VANISHING_CURSE)) {
+                    drops.add(item.clone());
                 }
             }
-            player.getInventory().clear();
-            player.getInventory().setArmorContents(new ItemStack[4]);
-            player.getInventory().setItemInOffHand(null);
-
-            int finalExpToDrop = deathEvent.getDroppedExp();
-            if (finalExpToDrop > 0) {
-                setTotalExperience(player, Math.max(0, player.calculateTotalExperiencePoints() - finalExpToDrop));
-                // Valeur posée avant l'apparition : les plugins qui regroupent les orbes lisent la bonne quantité
-                player.getWorld().spawn(playerDeathLocation, ExperienceOrb.class, orb -> orb.setExperience(finalExpToDrop));
-            }
-        } else {
-            deathEvent.getDrops().clear();
-            deathEvent.setDroppedExp(0);
         }
-
-        markDead(player.getUniqueId());
-        return cameraReady;
+        int droppedExp = keepInventory ? 0 : PerteExperience.aLacher(player.calculateTotalExperiencePoints(), expLossPercentage);
+        PlayerDeathEvent death = new PlayerDeathEvent(player, source, drops, droppedExp, Component.empty(), true);
+        death.setKeepInventory(keepInventory);
+        death.setKeepLevel(keepInventory);
+        death.setReviveHealth(player.getAttribute(Attribute.MAX_HEALTH).getValue());
+        return death;
     }
 
-    private static boolean vanishesOnDeath(ItemStack item) {
-        return item != null && item.getType() != Material.AIR && item.containsEnchantment(Enchantment.VANISHING_CURSE);
-    }
-
-    /** Retire de l'inventaire (stockage, armure, main secondaire) les objets sous Malédiction de disparition. */
-    private static void destroyVanishingItems(PlayerInventory inventory) {
-        ItemStack[] storage = inventory.getStorageContents();
-        boolean storageChanged = false;
-        for (int i = 0; i < storage.length; i++) {
-            if (vanishesOnDeath(storage[i])) {
-                storage[i] = null;
-                storageChanged = true;
-            }
-        }
-        if (storageChanged) inventory.setStorageContents(storage);
-
-        ItemStack[] armor = inventory.getArmorContents();
-        boolean armorChanged = false;
-        for (int i = 0; i < armor.length; i++) {
-            if (vanishesOnDeath(armor[i])) {
-                armor[i] = null;
-                armorChanged = true;
-            }
-        }
-        if (armorChanged) inventory.setArmorContents(armor);
-
-        if (vanishesOnDeath(inventory.getItemInOffHand())) {
-            inventory.setItemInOffHand(null);
-        }
-    }
-
-    // --- NOUVELLE LOGIQUE D'IMMOBILISATION ET DE SPECTATING ---
     /** Pose la caméra et y attache le joueur ; faux si un autre plugin a refusé l'apparition de l'ArmorStand. */
     private boolean immobilizePlayer(Player player) {
-        // Une mort pendant le spectateur (/kill) ne doit pas laisser l'ancienne caméra dans le monde
-        ArmorStand previous = playerStands.remove(player.getUniqueId());
-        if (previous != null) {
-            previous.eject();
-            previous.remove();
-        }
-        // Crée une nouvelle variable Location qui est 1.5 bloc au-dessus des pieds du joueur.
+        // 1,5 bloc au-dessus des pieds : à peu près la hauteur des yeux
         Location spawnLocation = player.getLocation().add(0, 1.5, 0);
         ArmorStand armorStand;
         try {
@@ -688,65 +643,49 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             return false;
         }
 
-        // Fait monter le joueur sur l'ArmorStand
         armorStand.addPassenger(player);
-
-        // --- MODIFICATION CLÉ ---
-        // Définit la vue du joueur pour qu'elle corresponde à celle de l'ArmorStand.
-        // Cela résout le problème de l'entité transparente et simplifie la rotation.
+        // Le joueur voit par l'ArmorStand : c'est elle que l'on tourne vers l'attaquant
         player.setSpectatorTarget(armorStand);
-        // ----------------------
-
         playerStands.put(player.getUniqueId(), armorStand);
         return true;
     }
 
-    // --- NOUVELLE LOGIQUE DE LIBÉRATION ---
+    /** Rend au joueur sa propre vue, puis retire sa caméra. */
     private void freePlayer(Player player) {
         ArmorStand armorStand = playerStands.remove(player.getUniqueId());
         if (armorStand != null) {
-            // --- MODIFICATION CLÉ ---
-            // Il est crucial de libérer la caméra du joueur AVANT de retirer le véhicule.
-            if (player.getSpectatorTarget() != null && player.getSpectatorTarget().equals(armorStand)) {
-                player.setSpectatorTarget(player); // Le joueur se specte lui-même pour libérer la caméra.
+            // La vue d'abord : retirer la caméra d'un joueur qui regarde encore par elle laisse son écran bloqué
+            if (armorStand.equals(player.getSpectatorTarget())) {
+                player.setSpectatorTarget(player);
             }
-            // ----------------------
-
-            armorStand.eject(); // Éjecter d'abord pour plus de sécurité
-            if (armorStand.isValid()) {
-                armorStand.remove();
-            }
+            armorStand.eject();
+            armorStand.remove();
         }
     }
 
     private void scheduleRespawnAndFollowTasks(Player player) {
         UUID playerId = player.getUniqueId();
-
-        if (respawnTasks.containsKey(playerId)) respawnTasks.remove(playerId).cancel();
-        if (cameraLockTasks.containsKey(playerId)) cameraLockTasks.remove(playerId).cancel();
-
         BukkitRunnable respawnTask = new BukkitRunnable() {
             @Override
             public void run() {
-                if (player.isOnline()) {
+                if (Bukkit.getPlayer(playerId) == player) {
                     respawnPlayer(player);
                 }
-                respawnTasks.remove(playerId);
             }
         };
         respawnTask.runTaskLater(this, spectatingDuration);
         respawnTasks.put(playerId, respawnTask);
 
-        // Tourne pour toutes les morts (et plus seulement celles causées par une entité) :
-        // c'est ce verrou qui remet le joueur sur son ArmorStand s'il réussit à s'en détacher.
+        // Tourne pour toutes les morts, causées par une entité ou non : c'est ce verrou qui remet le joueur sur son
+        // ArmorStand s'il réussit à s'en détacher.
         BukkitRunnable cameraLockTask = new BukkitRunnable() {
             private int ticks = 0;
 
             @Override
             public void run() {
-                if (!player.isOnline() || !playerStands.containsKey(playerId) || !respawnTasks.containsKey(playerId)) {
+                if (!playerStands.containsKey(playerId)) {
                     this.cancel();
-                    cameraLockTasks.remove(playerId);
+                    cameraLockTasks.remove(playerId, this);
                     return;
                 }
                 enforceSpectatorLock(player);
@@ -792,104 +731,80 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    // --- LA LOGIQUE DE ROTATION EST MAINTENANT APPLIQUÉE À L'ARMORSTAND ---
+    /** Tourne doucement la caméra vers le responsable de la mort. */
     private void followAttacker(Player player) {
         UUID playerId = player.getUniqueId();
         ArmorStand armorStand = playerStands.get(playerId);
         Entity attacker = playerAttackers.get(playerId);
 
-        // On vérifie que toutes les entités nécessaires existent et sont valides
         if (armorStand != null && armorStand.isValid() && attacker != null && attacker.isValid() && player.getWorld().equals(attacker.getWorld())) {
-
-            // Le rattachement de la caméra est assuré en amont par enforceSpectatorLock.
-
-            // On calcule la direction depuis l'ArmorStand (la "caméra") vers l'attaquant
             Location standLocation = armorStand.getLocation();
-            Location attackerLocation = attacker.getLocation();
-            org.bukkit.util.Vector direction = attackerLocation.toVector().subtract(standLocation.toVector());
-
+            org.bukkit.util.Vector direction = attacker.getLocation().toVector().subtract(standLocation.toVector());
             float targetYaw = getLookAtYaw(direction);
             float targetPitch = getLookAtPitch(direction);
-
-            // On récupère la rotation précédente de la "caméra" (l'armor stand)
             float lastYaw = lastPlayerYaw.getOrDefault(playerId, standLocation.getYaw());
             float lastPitch = lastPlayerPitch.getOrDefault(playerId, standLocation.getPitch());
 
-            // Votre logique d'interpolation reste inchangée, elle est excellente pour le lissage
-            float newYaw = interpolateAngle(lastYaw, targetYaw, 0.1f); // Vous pouvez ajuster le facteur
+            // Un dixième du chemin à chaque tick
+            float newYaw = interpolateAngle(lastYaw, targetYaw, 0.1f);
             float newPitch = interpolateAngle(lastPitch, targetPitch, 0.1f);
             // Rotation arrivée (moins de 0,05°) : rien à renvoyer au client, on évite une téléportation par tick
             if (Math.abs(newYaw - lastYaw) < 0.05f && Math.abs(newPitch - lastPitch) < 0.05f) return;
 
-            // On sauvegarde la nouvelle rotation
             lastPlayerYaw.put(playerId, newYaw);
             lastPlayerPitch.put(playerId, newPitch);
-
-            // --- MODIFICATION CLÉ ---
-            // On applique la rotation à l'ARMOR STAND, pas au joueur.
-            // La méthode teleport est la plus fiable pour mettre à jour la rotation d'une entité instantanément.
             standLocation.setYaw(newYaw);
             standLocation.setPitch(newPitch);
             armorStand.teleport(standLocation);
-            // ----------------------
         }
     }
 
+    /**
+     * Fin de la mort. L'état du plugin est rendu d'abord et la commande du spawn part en dernier : si elle échoue, le joueur
+     * est vivant, soigné, et peut de nouveau taper des commandes.
+     */
     private void respawnPlayer(Player player) {
-        BukkitRunnable cameraLockTask = cameraLockTasks.remove(player.getUniqueId());
-        if (cameraLockTask != null) {
-            try {
-                cameraLockTask.cancel();
-            } catch (IllegalStateException ignored) {
-            }
-        }
+        UUID playerId = player.getUniqueId();
+        forgetDeath(playerId);
+        freePlayer(player);
+        clearDead(playerId);
 
-        freePlayer(player); // Libère le joueur de l'ArmorStand ET de la vue spectateur
         player.setGameMode(GameMode.SURVIVAL);
         player.setWalkSpeed(0.2f);
-
-        if (this.spawnCommand != null && !this.spawnCommand.isEmpty()) {
-            String commandToExecute = this.spawnCommand.replace("%player%", player.getName());
-            if (commandToExecute.startsWith("/")) {
-                commandToExecute = commandToExecute.substring(1);
-            }
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), commandToExecute);
-        } else {
-            getLogger().warning("spawnCommand n'est pas configuré. Téléportation au spawn du monde par défaut.");
-            World spawnWorld = player.getWorld();
-            if (spawnWorld.getSpawnLocation() == null && !Bukkit.getWorlds().isEmpty()) {
-                spawnWorld = Bukkit.getWorlds().get(0);
-            }
-            player.teleport(spawnWorld.getSpawnLocation());
-        }
-
-        player.setHealth(player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue());
-        player.setFoodLevel(20);
-        player.setSaturation(5.0F);
-
         for (PotionEffect effect : player.getActivePotionEffects()) {
             player.removePotionEffect(effect.getType());
         }
+        player.setHealth(player.getAttribute(Attribute.MAX_HEALTH).getValue());
+        player.setFoodLevel(20);
+        player.setSaturation(5.0F);
         player.setFireTicks(0);
 
-        playerAttackers.remove(player.getUniqueId());
-        playerLocations.remove(player.getUniqueId());
-        lastPlayerYaw.remove(player.getUniqueId());
-        lastPlayerPitch.remove(player.getUniqueId());
+        String command = spawnCommand;
+        if (command != null && !command.isBlank()) {
+            command = command.replace("%player%", player.getName());
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.startsWith("/") ? command.substring(1) : command);
+        } else {
+            getLogger().warning("spawnCommand est vide dans config.yml : " + player.getName() + " réapparaît au point d'apparition du monde.");
+            player.teleport(player.getWorld().getSpawnLocation());
+        }
+    }
 
-        clearDead(player.getUniqueId());
+    /** Oublie la mort d'un joueur : ses tâches, sa cible et la rotation de sa caméra. Vrai s'il était mort. */
+    private boolean forgetDeath(UUID playerId) {
+        BukkitRunnable respawnTask = respawnTasks.remove(playerId);
+        if (respawnTask != null) respawnTask.cancel();
+        BukkitRunnable cameraLockTask = cameraLockTasks.remove(playerId);
+        if (cameraLockTask != null) cameraLockTask.cancel();
+        playerAttackers.remove(playerId);
+        lastPlayerYaw.remove(playerId);
+        lastPlayerPitch.remove(playerId);
+        return dead.remove(playerId);
     }
 
     /** Niveau, progression et total d'exp d'un coup, sans événement d'exp (comme le calcul vanilla du serveur). */
     private static void setTotalExperience(Player player, int amount) {
         player.setExperienceLevelAndProgress(amount);
         player.setTotalExperience(amount);
-    }
-
-    // Événement de mort « de notification » : message vide, le constructeur à message Component remplace celui à String.
-    // La source est celle du coup mortel : les autres plugins y lisent la cause et le responsable de la mort.
-    private static PlayerDeathEvent createDeathEvent(Player player, List<ItemStack> drops, DamageSource source) {
-        return new PlayerDeathEvent(player, source, drops, 0, Component.empty(), true);
     }
 
     private float interpolateAngle(float start, float end, float factor) {
@@ -908,7 +823,8 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         return (float) Math.toDegrees(Math.atan2(-direction.getY(), dxz));
     }
 
-    // Les events de gestion de joueur restent inchangés et fonctionnels
+    // ------------------------------------------------------------------ ce qu'un joueur mort ne peut pas faire
+
     @EventHandler
     public void onVehicleExit(VehicleExitEvent event) {
         if (event.getExited() instanceof Player && playerStands.containsKey(event.getExited().getUniqueId())) {
@@ -925,7 +841,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onPlayerCommandPreprocess(PlayerCommandPreprocessEvent event) {
-        if (playerLocations.containsKey(event.getPlayer().getUniqueId())) {
+        if (dead.contains(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
             event.getPlayer().sendMessage(commandBlockedMessage);
         }
@@ -933,15 +849,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        UUID playerId = event.getPlayer().getUniqueId();
-        playerAttackers.remove(playerId);
-        if (playerLocations.containsKey(playerId)) {
-            if (respawnTasks.containsKey(playerId)) respawnTasks.remove(playerId).cancel();
-            if (cameraLockTasks.containsKey(playerId)) cameraLockTasks.remove(playerId).cancel();
-
-            playerLocations.remove(playerId);
-            lastPlayerYaw.remove(playerId);
-            lastPlayerPitch.remove(playerId);
+        if (forgetDeath(event.getPlayer().getUniqueId())) {
             freePlayer(event.getPlayer());
         }
     }
@@ -954,7 +862,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    // Ces events restent des sécurités utiles
     @EventHandler
     public void onPlayerInteract(PlayerInteractEvent event) {
         if (playerStands.containsKey(event.getPlayer().getUniqueId())) {
