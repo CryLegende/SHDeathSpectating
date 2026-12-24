@@ -6,6 +6,7 @@ import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.DeathProtection;
 import io.papermc.paper.datacomponent.item.consumable.ConsumeEffect;
+import org.Cry_Legende.socle.Couleurs;
 import org.Cry_Legende.socle.FichierConfig;
 import org.Cry_Legende.socle.Socle;
 import org.bukkit.damage.DamageSource;
@@ -222,7 +223,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     private String message(String key, String... pairs) {
         String raw = messages.getString(key);
-        String text = ChatColor.translateAlternateColorCodes('&', raw != null ? raw : key);
+        String text = Couleurs.codes(raw != null ? raw : key);
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             text = text.replace(pairs[i], pairs[i + 1] == null ? "" : pairs[i + 1]);
         }
@@ -370,14 +371,14 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         FileConfiguration config = this.config;
         spectatingDuration = config.getInt("spectatingDuration", 10) * 20;
         expLossPercentage = config.getInt("expLossPercentage", 10);
-        deathTitle = ChatColor.translateAlternateColorCodes('&', config.getString("deathTitle", ""));
-        deathSubtitle = ChatColor.translateAlternateColorCodes('&', config.getString("deathSubtitle", "&8&l« &c&lVous êtes mort &8&l»"));
+        deathTitle = Couleurs.codes(config.getString("deathTitle", ""));
+        deathSubtitle = Couleurs.codes(config.getString("deathSubtitle", "&8&l« &c&lVous êtes mort &8&l»"));
         deathTitleFadeIn = Math.max(0, config.getInt("deathTitleFadeIn", 10));
         deathTitleStay = Math.max(0, config.getInt("deathTitleStay", 70));
         deathTitleFadeOut = Math.max(0, config.getInt("deathTitleFadeOut", 20));
         spawnCommand = config.getString("spawnCommand", "/spawn %player%");
-        deathMessage = ChatColor.translateAlternateColorCodes('&', config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time} secondes"));
-        commandBlockedMessage = ChatColor.translateAlternateColorCodes('&', config.getString("commandBlockedMessage", "&cVous ne pouvez pas exécuter de commandes en étant mort."));
+        deathMessage = Couleurs.codes(config.getString("deathMessage", "&7&l« &c&lSH &8&l» &cVous êtes morts&7, réapparition dans &c{time} secondes"));
+        commandBlockedMessage = Couleurs.codes(config.getString("commandBlockedMessage", "&cVous ne pouvez pas exécuter de commandes en étant mort."));
         String texteSon = config.getString("deathSound", "BLOCK_NOTE_BLOCK_BASS 0.35 0.6");
         deathSound = Son.lire(texteSon);
         if (deathSound == null && !Son.muet(texteSon)) {
