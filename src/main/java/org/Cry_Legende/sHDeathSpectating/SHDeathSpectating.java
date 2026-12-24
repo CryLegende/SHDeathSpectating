@@ -10,6 +10,7 @@ import io.papermc.paper.registry.RegistryKey;
 import io.papermc.paper.registry.TypedKey;
 import net.kyori.adventure.text.Component;
 import org.Cry_Legende.socle.Couleurs;
+import org.Cry_Legende.socle.Ecriture;
 import org.Cry_Legende.socle.FichierConfig;
 import org.Cry_Legende.socle.Socle;
 import org.bukkit.*;
@@ -222,13 +223,9 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
     }
 
-    /** Cause d'une erreur de lecture sur une seule ligne (sans le nom du fichier ajouté par FichierConfig). */
+    /** Ce qui ne va pas dans un fichier, sans son nom : la phrase qui l'entoure le donne déjà. */
     private static String describe(Exception e) {
-        Throwable cause = e instanceof InvalidConfigurationException && e.getCause() instanceof InvalidConfigurationException
-            ? e.getCause() : e;
-        String text = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-        text = text.replaceAll("\\s*\\R\\s*", " ").trim();
-        return text.length() > 240 ? text.substring(0, 240) + "..." : text;
+        return e.getCause() instanceof InvalidConfigurationException unnamed ? unnamed.getMessage() : e.getMessage();
     }
 
     private String message(String key, String... pairs) {
@@ -271,7 +268,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             if (earlierDeaths.isEmpty()) {
                 Files.deleteIfExists(earlierDeathsFile());
             } else {
-                Files.write(earlierDeathsFile(), earlierDeaths.stream().map(id -> id + ": true").toList());
+                Ecriture.ecrire(earlierDeathsFile(), String.join(": true\n", earlierDeaths) + ": true\n");
             }
         } catch (IOException e) {
             getLogger().log(Level.WARNING, "Impossible d'écrire spectating.yml", e);
