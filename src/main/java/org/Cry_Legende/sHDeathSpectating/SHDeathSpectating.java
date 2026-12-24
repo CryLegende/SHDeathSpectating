@@ -498,9 +498,10 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         if (resurrect.isCancelled()) return false;
 
         if (held != null) {
-            held.setAmount(held.getAmount() - 1);
-            inventory.setItem(slot, held.getAmount() > 0 ? held : null);
+            // Avant de vider la pile : une pile de zéro objet n'est plus que de l'air
             player.incrementStatistic(Statistic.USE_ITEM, held.getType());
+            held.setAmount(held.getAmount() - 1);
+            inventory.setItem(slot, held.isEmpty() ? null : held);
         }
         player.setHealth(1.0);
         if (protection != null) {
