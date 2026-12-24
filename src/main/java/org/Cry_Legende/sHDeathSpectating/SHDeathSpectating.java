@@ -42,17 +42,18 @@ import org.bukkit.event.vehicle.VehicleExitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.tag.DamageTypeTags;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -102,12 +103,14 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private final Map<UUID, Float> lastPlayerPitch = new ConcurrentHashMap<>();
     // Morts en attente du thread principal : un second coup mortel dans le même tick ne les relance pas.
     private final Set<UUID> pendingDeaths = ConcurrentHashMap.newKeySet();
-    private File spectatingFile;
-    private FileConfiguration spectatingConfig;
-    // Écritures de spectating.yml : numérotées pour qu'une ancienne n'écrase pas une plus récente
-    private final Object saveLock = new Object();
-    private long saveVersion;
-    private long savedVersion;
+    /**
+     * Marque d'un joueur mort, dans ses propres données : enregistrée en même temps que son mode de jeu, elle dit toujours
+     * vrai, même après un arrêt brutal. Un joueur parti pendant sa mort réapparaît à son retour.
+     */
+    private NamespacedKey deadKey;
+    /** Joueurs partis pendant leur mort avant que la marque n'existe, lus dans spectating.yml. */
+    private final Set<String> earlierDeaths = new LinkedHashSet<>();
+    private boolean earlierDeathsChanged;
     private volatile YamlConfiguration messages;
     // config.yml lu par FichierConfig (complété des options nouvelles du jar, valeurs du jar par défaut)
     private volatile YamlConfiguration config = new YamlConfiguration();
@@ -119,6 +122,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     public void onEnable() {
         Socle.demarrer(this);
         serverThread = Thread.currentThread();
+        deadKey = new NamespacedKey(this, "mort");
         try {
             config = readConfig();
         } catch (IOException | InvalidConfigurationException e) {
@@ -135,7 +139,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         spectatingEnabled = config.getBoolean("features.spectating", true);
         if (spectatingEnabled) {
             Bukkit.getPluginManager().registerEvents(this, this);
-            createSpectatingFile();
+            readEarlierDeaths();
             packetEventsPresent = Bukkit.getPluginManager().isPluginEnabled("packetevents");
         }
         enableHologram();
@@ -161,15 +165,20 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         if (hologram != null) {
             hologram.shutdown();
         }
+        if (!Bukkit.isStopping()) {
+            // Plugin retiré pendant que le serveur tourne : sans caméra ni minuterie, un joueur mort resterait spectateur libre
+            for (UUID id : List.copyOf(dead)) {
+                Player player = Bukkit.getPlayer(id);
+                if (player != null) respawnPlayer(player);
+            }
+        }
         // Les ArmorStand de caméra ne restent pas dans le monde. Un joueur mort à l'arrêt du serveur réapparaît à son retour.
         for (ArmorStand stand : playerStands.values()) {
             stand.eject();
             stand.remove();
         }
         playerStands.clear();
-        if (spectatingConfig != null) {
-            writeSpectating(spectatingConfig.saveToString(), ++saveVersion);
-        }
+        writeEarlierDeaths();
     }
 
     /** Au démarrage : messages.yml, avec les valeurs du jar pour toute clé absente du fichier du serveur. */
@@ -231,16 +240,42 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         return text;
     }
 
-    /** Mort enregistrée dans spectating.yml. */
-    private void markDead(UUID playerId) {
-        spectatingConfig.set(playerId.toString(), true);
-        saveSpectatingConfig();
+    private boolean isMarkedDead(Player player) {
+        return player.getPersistentDataContainer().has(deadKey) || earlierDeaths.contains(player.getUniqueId().toString());
     }
 
-    /** Réapparition enregistrée dans spectating.yml. */
-    private void clearDead(UUID playerId) {
-        spectatingConfig.set(playerId.toString(), null);
-        saveSpectatingConfig();
+    private void markDead(Player player) {
+        player.getPersistentDataContainer().set(deadKey, PersistentDataType.BOOLEAN, true);
+    }
+
+    private void clearDead(Player player) {
+        player.getPersistentDataContainer().remove(deadKey);
+        earlierDeathsChanged |= earlierDeaths.remove(player.getUniqueId().toString());
+    }
+
+    private Path earlierDeathsFile() {
+        return getDataFolder().toPath().resolve("spectating.yml");
+    }
+
+    private void readEarlierDeaths() {
+        if (Files.exists(earlierDeathsFile())) {
+            YamlConfiguration file = YamlConfiguration.loadConfiguration(earlierDeathsFile().toFile());
+            file.getKeys(false).stream().filter(file::getBoolean).forEach(earlierDeaths::add);
+        }
+    }
+
+    /** À l'arrêt : le fichier perd ceux qui sont revenus, et disparaît avec le dernier. */
+    private void writeEarlierDeaths() {
+        if (!earlierDeathsChanged) return;
+        try {
+            if (earlierDeaths.isEmpty()) {
+                Files.deleteIfExists(earlierDeathsFile());
+            } else {
+                Files.write(earlierDeathsFile(), earlierDeaths.stream().map(id -> id + ": true").toList());
+            }
+        } catch (IOException e) {
+            getLogger().log(Level.WARNING, "Impossible d'écrire spectating.yml", e);
+        }
     }
 
     private static final String PERMISSION_RELOAD = "shdeathspectating.admin.reload";
@@ -325,7 +360,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         Player target = Bukkit.getPlayerExact(name);
         if (target == null) {
             sender.sendMessage(message("joueur-introuvable", "{joueur}", name));
-        } else if (dead.contains(target.getUniqueId()) || spectatingConfig.getBoolean(target.getUniqueId().toString())) {
+        } else if (dead.contains(target.getUniqueId()) || isMarkedDead(target)) {
             respawnPlayer(target);
             sender.sendMessage(message("respawn-ok", "{joueur}", target.getName()));
         } else {
@@ -375,39 +410,6 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         }
         hideSpectatorMenu = config.getBoolean("hideSpectatorMenu", true);
         worldWhitelist = new HashSet<>(config.getStringList("worldWhitelist"));
-    }
-
-    private void createSpectatingFile() {
-        spectatingFile = new File(getDataFolder(), "spectating.yml");
-        if (!spectatingFile.exists()) {
-            spectatingFile.getParentFile().mkdirs();
-            try {
-                spectatingFile.createNewFile();
-            } catch (IOException e) {
-                getLogger().log(Level.WARNING, "Impossible de créer spectating.yml", e);
-            }
-        }
-        spectatingConfig = YamlConfiguration.loadConfiguration(spectatingFile);
-    }
-
-    private void saveSpectatingConfig() {
-        // Sérialisé ici, sur le thread principal : la configuration est modifiée par les événements,
-        // la parcourir depuis le thread asynchrone provoquait des accès concurrents
-        final String data = spectatingConfig.saveToString();
-        final long version = ++saveVersion;
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> writeSpectating(data, version));
-    }
-
-    private void writeSpectating(String data, long version) {
-        synchronized (saveLock) {
-            if (version < savedVersion) return;
-            savedVersion = version;
-            try {
-                Files.writeString(spectatingFile.toPath(), data, StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                getLogger().log(Level.WARNING, "Impossible d'écrire spectating.yml", e);
-            }
-        }
     }
 
     // HIGHEST : les dégâts sont jugés mortels une fois que les autres plugins ont fini de les modifier
@@ -584,7 +586,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         // Pour la boussole de récupération
         player.setLastDeathLocation(place);
 
-        markDead(playerId);
+        markDead(player);
         player.setGameMode(GameMode.SPECTATOR);
         sendMaskedGameMode(player); // écrase, côté client seulement, le GM3 que setGameMode vient de diffuser
         player.sendTitle(deathTitle, deathSubtitle, deathTitleFadeIn, deathTitleStay, deathTitleFadeOut);
@@ -767,7 +769,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         UUID playerId = player.getUniqueId();
         forgetDeath(playerId);
         freePlayer(player);
-        clearDead(playerId);
+        clearDead(player);
 
         player.setGameMode(GameMode.SURVIVAL);
         player.setWalkSpeed(0.2f);
@@ -849,6 +851,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
+        // Sa marque reste dans ses données : il réapparaît à son retour
         if (forgetDeath(event.getPlayer().getUniqueId())) {
             freePlayer(event.getPlayer());
         }
@@ -857,7 +860,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        if (spectatingConfig.getBoolean(player.getUniqueId().toString())) {
+        if (isMarkedDead(player)) {
             respawnPlayer(player);
         }
     }
