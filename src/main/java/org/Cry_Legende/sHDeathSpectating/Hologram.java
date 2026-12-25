@@ -2,6 +2,7 @@ package org.Cry_Legende.sHDeathSpectating;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import org.Cry_Legende.socle.Variables;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -96,9 +97,9 @@ final class Hologram implements Listener {
         for (String line : config.getStringList(killer != null ? "hologram.lines-with-killer" : "hologram.lines-without-killer")) {
             String text = line.replace("%victim%", victim.getName()).replace("%killer%", killer != null ? killer.getName() : unknown);
             if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-                text = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(victim, text);
+                text = Variables.remplacer(victim, text);
                 if (killer != null) {
-                    text = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(killer, text);
+                    text = Variables.remplacer(killer, text);
                 }
             }
             lines.add(text);
