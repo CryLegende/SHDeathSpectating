@@ -102,6 +102,10 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
     private final ThreadLocal<Boolean> selfTeleport = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final Map<UUID, Float> lastPlayerYaw = new ConcurrentHashMap<>();
     private final Map<UUID, Float> lastPlayerPitch = new ConcurrentHashMap<>();
+    // Part du chemin que la caméra fait à chaque tick : elle s'élance en une demi-seconde au lieu de partir d'un coup
+    private static final float CAMERA_PACE = 0.1f;
+    private static final float CAMERA_GAIN = 0.01f;
+    private final Map<UUID, Float> cameraPace = new ConcurrentHashMap<>();
     // Morts en attente du thread principal : un second coup mortel dans le même tick ne les relance pas.
     private final Set<UUID> pendingDeaths = ConcurrentHashMap.newKeySet();
     /**
@@ -745,9 +749,11 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
             float lastYaw = lastPlayerYaw.getOrDefault(playerId, standLocation.getYaw());
             float lastPitch = lastPlayerPitch.getOrDefault(playerId, standLocation.getPitch());
 
-            // Un dixième du chemin à chaque tick
-            float newYaw = interpolateAngle(lastYaw, targetYaw, 0.1f);
-            float newPitch = interpolateAngle(lastPitch, targetPitch, 0.1f);
+            // Un dixième du chemin à chaque tick, une fois lancée
+            float pace = Math.min(CAMERA_PACE, cameraPace.getOrDefault(playerId, 0f) + CAMERA_GAIN);
+            cameraPace.put(playerId, pace);
+            float newYaw = interpolateAngle(lastYaw, targetYaw, pace);
+            float newPitch = interpolateAngle(lastPitch, targetPitch, pace);
             // Rotation arrivée (moins de 0,05°) : rien à renvoyer au client, on évite une téléportation par tick
             if (Math.abs(newYaw - lastYaw) < 0.05f && Math.abs(newPitch - lastPitch) < 0.05f) return;
 
@@ -798,6 +804,7 @@ public class SHDeathSpectating extends JavaPlugin implements Listener {
         playerAttackers.remove(playerId);
         lastPlayerYaw.remove(playerId);
         lastPlayerPitch.remove(playerId);
+        cameraPace.remove(playerId);
         return dead.remove(playerId);
     }
 
