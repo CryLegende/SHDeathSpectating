@@ -72,7 +72,7 @@ hologram:
   duration: 10 # En secondes
   view-distance: 48 # En blocs : les joueurs plus loin ne le voient pas
 
-  # Texte si le tueur n'est pas un joueur ou est inconnu
+  # Texte si le tueur est inconnu ou sans nom. Un joueur, un boss ou un gardien de l'arène est nommé, avec son arme.
   unknown-killer-placeholder: "les forces de la nature"
 
   lines-with-killer:

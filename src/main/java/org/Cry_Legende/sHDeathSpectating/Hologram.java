@@ -2,6 +2,7 @@ package org.Cry_Legende.sHDeathSpectating;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.Cry_Legende.socle.Variables;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
@@ -12,6 +13,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
@@ -79,8 +81,7 @@ final class Hologram implements Listener {
             return;
         }
         try {
-            // Tué par sa propre flèche ou sa propre TNT : personne d'autre à nommer
-            show(config, victim, victim.equals(victim.getKiller()) ? null : victim.getKiller());
+            show(config, victim, killer(event, victim));
         } catch (Throwable e) {
             // Éléments internes du serveur changés : plus d'hologramme, la mort elle-même n'est jamais touchée
             if (!failureLogged) {
@@ -90,16 +91,31 @@ final class Hologram implements Listener {
         }
     }
 
-    private void show(YamlConfiguration config, Player victim, Player killer) {
+    /**
+     * Le tueur à nommer : un joueur, ou un adversaire qui porte un nom (un boss, un gardien de l'arène). Null pour un monstre ordinaire, une
+     * chute, ou un joueur tué par sa propre flèche.
+     */
+    private static LivingEntity killer(PlayerDeathEvent event, Player victim) {
+        if (victim.getKiller() != null) {
+            return victim.equals(victim.getKiller()) ? null : victim.getKiller();
+        }
+        return event.getDamageSource().getCausingEntity() instanceof LivingEntity other && !(other instanceof Player) && other.customName() != null ? other : null;
+    }
+
+    private static String name(LivingEntity killer) {
+        return killer instanceof Player player ? player.getName() : MINI.escapeTags(PlainTextComponentSerializer.plainText().serialize(killer.customName()));
+    }
+
+    private void show(YamlConfiguration config, Player victim, LivingEntity killer) {
         Location death = victim.getLocation();
         List<String> lines = new ArrayList<>();
         String unknown = config.getString("hologram.unknown-killer-placeholder", "Quelqu'un");
         for (String line : config.getStringList(killer != null ? "hologram.lines-with-killer" : "hologram.lines-without-killer")) {
-            String text = line.replace("%victim%", victim.getName()).replace("%killer%", killer != null ? killer.getName() : unknown);
+            String text = line.replace("%victim%", victim.getName()).replace("%killer%", killer != null ? name(killer) : unknown);
             if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
                 text = Variables.remplacer(victim, text);
-                if (killer != null) {
-                    text = Variables.remplacer(killer, text);
+                if (killer instanceof Player player) {
+                    text = Variables.remplacer(player, text);
                 }
             }
             lines.add(text);
@@ -177,7 +193,7 @@ final class Hologram implements Listener {
         }
     }
 
-    private ItemStack item(YamlConfiguration config, Player victim, Player killer) {
+    private ItemStack item(YamlConfiguration config, Player victim, LivingEntity killer) {
         ConfigurationSection settings = config.getConfigurationSection("hologram.item");
         if (settings == null) {
             return null;
@@ -185,8 +201,8 @@ final class Hologram implements Listener {
         String type = settings.getString("type", "NONE").toUpperCase(Locale.ROOT);
         switch (type) {
             case "WEAPON" -> {
-                return killer != null && !killer.getInventory().getItemInMainHand().getType().isAir()
-                    ? killer.getInventory().getItemInMainHand().clone() : null;
+                return killer != null && killer.getEquipment() != null && !killer.getEquipment().getItemInMainHand().isEmpty()
+                    ? killer.getEquipment().getItemInMainHand().clone() : null;
             }
             case "VICTIM_HEAD" -> {
                 ItemStack head = new ItemStack(Material.PLAYER_HEAD);
